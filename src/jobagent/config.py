@@ -1,0 +1,44 @@
+"""Application configuration loaded from environment variables and .env."""
+
+"""
+- Imports Pydantic/settings utilities and defines Settings with DATABASE_URL and LOG_LEVEL fields.
+- Configures BaseSettings via model_config to read .env (UTF-8) and ignore extra environment variables.
+- Runs validate_database_url on DATABASE_URL to reject empty or whitespace-only values.
+- get_settings() instantiates Settings() to trigger env/file loading and validation.
+- Catches ValidationError or ValueError and re-raises a clear missing-DATABASE_URL ValueError.
+"""
+
+from pydantic import ValidationError, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Phase 1 application settings."""
+
+    DATABASE_URL: str = ""
+    LOG_LEVEL: str = "INFO"
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    @field_validator("DATABASE_URL")  # rejects empty or whitespace-only string
+    @classmethod
+    def validate_database_url(cls, v: str) -> str:
+        if not v or not v.strip():
+            raise ValueError(
+                "Missing required configuration: DATABASE_URL must be set in environment or .env"
+            )
+        return v
+
+
+def get_settings() -> Settings:
+    """Load and return application settings, raising a clear error if DATABASE_URL is missing."""
+    try:
+        return Settings()
+    except (ValidationError, ValueError) as err:
+        raise ValueError(
+            "Missing required configuration: DATABASE_URL must be set in environment or .env"
+        ) from err
