@@ -55,6 +55,15 @@ class User(Base):
     jobs: Mapped[list["Job"]] = relationship(
         "Job", back_populates="user", cascade="all, delete-orphan"
     )
+    connections: Mapped[list["Connection"]] = relationship(
+        "Connection", back_populates="user", cascade="all, delete-orphan"
+    )
+    parsed_jobs: Mapped[list["ParsedJob"]] = relationship(
+        "ParsedJob", back_populates="user", cascade="all, delete-orphan"
+    )
+    job_sources: Mapped[list["JobSource"]] = relationship(
+        "JobSource", back_populates="user", cascade="all, delete-orphan"
+    )
 
 
 class UserSettings(Base):
@@ -169,6 +178,9 @@ class RawEmail(Base):
 
     user: Mapped["User"] = relationship("User", back_populates="raw_emails")
     run: Mapped["Run | None"] = relationship("Run", back_populates="raw_emails")
+    parsed_jobs: Mapped[list["ParsedJob"]] = relationship(
+        "ParsedJob", back_populates="raw_email", cascade="all, delete-orphan"
+    )
 
 
 class Job(Base):
@@ -179,6 +191,7 @@ class Job(Base):
     __table_args__ = (
         Index("ix_jobs_user_id", "user_id"),
         Index("ix_jobs_status", "status"),
+        Index("ix_jobs_user_id_normalized_key", "user_id", "normalized_key"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -199,6 +212,17 @@ class Job(Base):
     work_mode: Mapped[str | None] = mapped_column(Text, nullable=True)
     link_original: Mapped[str | None] = mapped_column(Text, nullable=True)
     link_clean: Mapped[str | None] = mapped_column(Text, nullable=True)
+    normalized_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    possible_duplicate_of: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("jobs.id"),
+        nullable=True,
+    )
+    is_reposted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    last_sent_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    extras: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     first_seen_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -207,3 +231,139 @@ class Job(Base):
     )
 
     user: Mapped["User"] = relationship("User", back_populates="jobs")
+    sources: Mapped[list["JobSource"]] = relationship(
+        "JobSource", back_populates="job", cascade="all, delete-orphan"
+    )
+
+
+class Connection(Base):
+    """Connections table for storing external service credentials."""
+
+    __tablename__ = "connections"
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "kind", name="uq_connections_user_id_kind"),
+        Index("ix_connections_user_id", "user_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    encrypted_payload: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+    user: Mapped["User"] = relationship("User", back_populates="connections")
+
+
+class ParsedJob(Base):
+    """Parsed jobs table."""
+
+    __tablename__ = "parsed_jobs"
+
+    __table_args__ = (
+        Index("ix_parsed_jobs_user_id", "user_id"),
+        Index("ix_parsed_jobs_status", "status"),
+        Index("ix_parsed_jobs_raw_email_id", "raw_email_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    run_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("runs.id"),
+        nullable=True,
+    )
+    raw_email_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("raw_emails.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    source: Mapped[str] = mapped_column(Text, nullable=False)
+    source_job_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    title_raw: Mapped[str | None] = mapped_column(Text, nullable=True)
+    company_raw: Mapped[str | None] = mapped_column(Text, nullable=True)
+    location_raw: Mapped[str | None] = mapped_column(Text, nullable=True)
+    link_original: Mapped[str | None] = mapped_column(Text, nullable=True)
+    link_clean: Mapped[str | None] = mapped_column(Text, nullable=True)
+    extras: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    is_incomplete: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    parser_version: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False, default="parsed")
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    user: Mapped["User"] = relationship("User", back_populates="parsed_jobs")
+    run: Mapped["Run | None"] = relationship("Run")
+    raw_email: Mapped["RawEmail"] = relationship(
+        "RawEmail", back_populates="parsed_jobs"
+    )
+    job_sources: Mapped[list["JobSource"]] = relationship(
+        "JobSource", back_populates="parsed_job"
+    )
+
+
+class JobSource(Base):
+    """Job sources table (one job, many sources)."""
+
+    __tablename__ = "job_sources"
+
+    __table_args__ = (
+        UniqueConstraint(
+            "job_id", "parsed_job_id", name="uq_job_sources_job_id_parsed_job_id"
+        ),
+        Index("ix_job_sources_user_id", "user_id"),
+        Index("ix_job_sources_job_id", "job_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    job_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("jobs.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    parsed_job_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("parsed_jobs.id"),
+        nullable=False,
+    )
+    source: Mapped[str] = mapped_column(Text, nullable=False)
+    source_job_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    link_original: Mapped[str | None] = mapped_column(Text, nullable=True)
+    link_clean: Mapped[str | None] = mapped_column(Text, nullable=True)
+    seen_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    user: Mapped["User"] = relationship("User", back_populates="job_sources")
+    job: Mapped["Job"] = relationship("Job", back_populates="sources")
+    parsed_job: Mapped["ParsedJob"] = relationship(
+        "ParsedJob", back_populates="job_sources"
+    )

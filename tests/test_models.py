@@ -1,51 +1,16 @@
 """Tests for database tables, constraints, defaults, cascade deletes, and migrations."""
 
 import datetime
-import os
-import uuid
 from collections.abc import Generator
 
 import pytest
 from alembic import command
 from alembic.config import Config
-from dotenv import dotenv_values
-from sqlalchemy import Engine, create_engine, inspect, select
+from sqlalchemy import Engine, inspect, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from jobagent.db.models import Job, RawEmail, Run, User, UserSettings
-
-# Retrieve test database URL from environment or .env
-_env_vars = dotenv_values(".env")
-TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL") or _env_vars.get("TEST_DATABASE_URL")
-
-
-@pytest.fixture(scope="session")
-def test_db_url() -> str:
-    """Return the test database URL, failing if not configured."""
-    if not TEST_DATABASE_URL:
-        pytest.skip("TEST_DATABASE_URL not configured in environment or .env")
-    return TEST_DATABASE_URL
-
-
-@pytest.fixture(scope="session")
-def alembic_cfg(test_db_url: str) -> Config:
-    """Return an Alembic config configured for the test database."""
-    cfg = Config("alembic.ini")
-    cfg.set_main_option("sqlalchemy.url", test_db_url)
-    return cfg
-
-
-@pytest.fixture(scope="session")
-def test_engine(test_db_url: str, alembic_cfg: Config) -> Generator[Engine, None, None]:
-    """Provide a test engine with migrations applied and teardown on finish."""
-    # Ensure starting clean: downgrade to base then upgrade to head
-    command.downgrade(alembic_cfg, "base")
-    command.upgrade(alembic_cfg, "head")
-
-    engine = create_engine(test_db_url)
-    yield engine
-    engine.dispose()
 
 
 @pytest.fixture

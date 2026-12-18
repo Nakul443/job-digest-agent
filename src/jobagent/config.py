@@ -13,10 +13,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    """Phase 1 application settings."""
+    """Application settings loaded from environment variables and .env."""
 
     DATABASE_URL: str = ""
     LOG_LEVEL: str = "INFO"
+    GOOGLE_CLIENT_SECRETS_FILE: str | None = None
+    TOKEN_ENCRYPTION_KEY: str | None = None
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -32,6 +34,20 @@ class Settings(BaseSettings):
                 "Missing required configuration: DATABASE_URL must be set in environment or .env"
             )
         return v
+
+    def validate_ingestor_settings(self) -> None:
+        """Validate settings required specifically for the Gmail Ingestor."""
+        if (
+            not self.GOOGLE_CLIENT_SECRETS_FILE
+            or not self.GOOGLE_CLIENT_SECRETS_FILE.strip()
+        ):
+            raise ValueError(
+                "Missing required configuration for Ingestor: GOOGLE_CLIENT_SECRETS_FILE must be set in environment or .env"
+            )
+        if not self.TOKEN_ENCRYPTION_KEY or not self.TOKEN_ENCRYPTION_KEY.strip():
+            raise ValueError(
+                "Missing required configuration for Ingestor: TOKEN_ENCRYPTION_KEY must be set in environment or .env"
+            )
 
 
 def get_settings() -> Settings:

@@ -1,8 +1,14 @@
 alembic==1.20.1
+beautifulsoup4==4.15.0
 cryptography==45.0.7
+google-api-python-client==2.204.1
+google-auth-httplib2==0.4.4
+google-auth-oauthlib==1.6.0
+lxml==6.2.1
 psycopg[binary]==3.3.10
 pydantic==2.14.4
 pydantic-settings==2.16.4
 pytest==9.2.0
 python-dotenv==1.2.4
+RapidFuzz==3.14.7
 SQLAlchemy==2.1.10
