@@ -61,3 +61,46 @@ Run normalizer and deduper on parsed jobs:
 ```bash
 python3 -m jobagent.cli normalize --user-id <USER_UUID>
 ```
+
+## User Profile Management (Sub-phase 3A)
+
+Load or update user profile from a JSON file:
+```bash
+python3 -m jobagent.cli profile --user-id <USER_UUID> --file profile.json
+```
+
+## Rule-based Scoring (Sub-phase 3B)
+
+Score normalized jobs against the current profile:
+```bash
+python3 -m jobagent.cli score --user-id <USER_UUID>
+```
+To rescore unsent jobs from the last N days:
+```bash
+python3 -m jobagent.cli score --user-id <USER_UUID> --rescore-days 14
+```
+
+## Excel Digest Builder (Sub-phase 3C)
+
+Build daily Excel digest workbook:
+```bash
+python3 -m jobagent.cli digest --user-id <USER_UUID>
+```
+
+## Email Delivery (Sub-phase 3D)
+
+Send daily digest email with Excel attachment:
+```bash
+python3 -m jobagent.cli send --user-id <USER_UUID>
+```
+
+## Manual Run Order
+
+Until the Scheduler is introduced, run pipeline stages in this order:
+
+1. **Ingest**: `python3 -m jobagent.cli ingest --user-id <USER_UUID>`
+2. **Parse**: `python3 -m jobagent.cli parse --user-id <USER_UUID>`
+3. **Normalize**: `python3 -m jobagent.cli normalize --user-id <USER_UUID>`
+4. **Score**: `python3 -m jobagent.cli score --user-id <USER_UUID>`
+5. **Build Excel**: `python3 -m jobagent.cli digest --user-id <USER_UUID>`
+6. **Send Email**: `python3 -m jobagent.cli send --user-id <USER_UUID>`

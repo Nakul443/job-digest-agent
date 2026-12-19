@@ -4,8 +4,12 @@ Cleans company name, job title, location, and extracts work mode.
 Builds normalized_key without modifying raw values.
 """
 
+import logging
 import re
+import uuid
 from dataclasses import dataclass
+
+from sqlalchemy.orm import Session
 
 # Suffixes seen in real fixtures and standard variants
 COMPANY_SUFFIXES = [
@@ -148,12 +152,10 @@ def normalize_job(
     )
 
 
-def process_unnormalized_jobs(
-    session: "Session", user_id: "uuid.UUID"
-) -> dict[str, int]:
+def process_unnormalized_jobs(session: Session, user_id: uuid.UUID) -> dict[str, int]:
     """Pick up parsed_jobs where status = 'parsed', normalize and dedupe into jobs table."""
-    import logging
     from sqlalchemy import select
+
     from jobagent.db.models import ParsedJob
     from jobagent.deduper import dedupe_and_store_job
     from jobagent.runs import get_or_create_today_run

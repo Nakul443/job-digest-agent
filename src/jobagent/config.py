@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = "INFO"
     GOOGLE_CLIENT_SECRETS_FILE: str | None = None
     TOKEN_ENCRYPTION_KEY: str | None = None
+    OUTPUT_DIR: str = "./output"
+    SMTP_USER: str | None = None
+    SMTP_APP_PASSWORD: str | None = None
 
     model_config = SettingsConfigDict(
         env_file=".env",

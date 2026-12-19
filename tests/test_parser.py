@@ -1,22 +1,21 @@
 """Fixture-based tests for Sub-phase 2B: Email Parser."""
 
 import email
-from email import policy
-from collections.abc import Generator
-from pathlib import Path
 import uuid
+from collections.abc import Generator
+from email import policy
+from pathlib import Path
 
 import pytest
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from jobagent.db.models import ParsedJob, RawEmail, Run, User, UserSettings
-from jobagent.parser.base import ParseResult, ParsedJobItem
+from jobagent.parser.base import ParsedJobItem, ParseResult
 from jobagent.parser.linkedin import LinkedInParser, clean_linkedin_link
 from jobagent.parser.router import get_parser_for_source
 from jobagent.parser.runner import process_unparsed_emails
 from jobagent.parser.wellfound import WellfoundParser
-
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures" / "emails"
 LINKEDIN_FIXTURE_PATH = (

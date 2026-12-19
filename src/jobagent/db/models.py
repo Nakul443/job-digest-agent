@@ -15,6 +15,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -63,6 +64,18 @@ class User(Base):
     )
     job_sources: Mapped[list["JobSource"]] = relationship(
         "JobSource", back_populates="user", cascade="all, delete-orphan"
+    )
+    profiles: Mapped[list["Profile"]] = relationship(
+        "Profile", back_populates="user", cascade="all, delete-orphan"
+    )
+    scores: Mapped[list["Score"]] = relationship(
+        "Score", back_populates="user", cascade="all, delete-orphan"
+    )
+    filtered_out: Mapped[list["FilteredOut"]] = relationship(
+        "FilteredOut", back_populates="user", cascade="all, delete-orphan"
+    )
+    digests: Mapped[list["Digest"]] = relationship(
+        "Digest", back_populates="user", cascade="all, delete-orphan"
     )
 
 
@@ -133,6 +146,9 @@ class Run(Base):
     user: Mapped["User"] = relationship("User", back_populates="runs")
     raw_emails: Mapped[list["RawEmail"]] = relationship(
         "RawEmail", back_populates="run"
+    )
+    digest: Mapped["Digest | None"] = relationship(
+        "Digest", back_populates="run", uselist=False
     )
 
 
@@ -233,6 +249,12 @@ class Job(Base):
     user: Mapped["User"] = relationship("User", back_populates="jobs")
     sources: Mapped[list["JobSource"]] = relationship(
         "JobSource", back_populates="job", cascade="all, delete-orphan"
+    )
+    scores: Mapped[list["Score"]] = relationship(
+        "Score", back_populates="job", cascade="all, delete-orphan"
+    )
+    filtered_out: Mapped[list["FilteredOut"]] = relationship(
+        "FilteredOut", back_populates="job", cascade="all, delete-orphan"
     )
 
 
@@ -367,3 +389,191 @@ class JobSource(Base):
     parsed_job: Mapped["ParsedJob"] = relationship(
         "ParsedJob", back_populates="job_sources"
     )
+
+
+class Profile(Base):
+    """Profiles table (one row per version)."""
+
+    __tablename__ = "profiles"
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "version", name="uq_profiles_user_id_version"),
+        Index("ix_profiles_user_id", "user_id"),
+        Index(
+            "uq_profiles_user_id_is_current",
+            "user_id",
+            unique=True,
+            postgresql_where=text("is_current = true"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    is_current: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    skills: Mapped[list[Any]] = mapped_column(JSON, nullable=False, default=list)
+    target_title_terms: Mapped[list[Any]] = mapped_column(
+        JSON, nullable=False, default=list
+    )
+    excluded_title_terms: Mapped[list[Any]] = mapped_column(
+        JSON, nullable=False, default=list
+    )
+    experience_min_years: Mapped[int] = mapped_column(Integer, nullable=False)
+    experience_max_years: Mapped[int] = mapped_column(Integer, nullable=False)
+    home_location_terms: Mapped[list[Any]] = mapped_column(
+        JSON, nullable=False, default=list
+    )
+    needs_sponsorship_abroad: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True
+    )
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    user: Mapped["User"] = relationship("User", back_populates="profiles")
+
+
+class Score(Base):
+    """Scores table."""
+
+    __tablename__ = "scores"
+
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "job_id",
+            "profile_version",
+            name="uq_scores_user_job_profile_version",
+        ),
+        Index("ix_scores_user_id", "user_id"),
+        Index("ix_scores_run_id", "run_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    job_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("jobs.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    run_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("runs.id"),
+        nullable=True,
+    )
+    profile_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    score: Mapped[int] = mapped_column(Integer, nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    matched_skills: Mapped[list[Any]] = mapped_column(
+        JSON, nullable=False, default=list
+    )
+    experience_required: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sponsorship: Mapped[str | None] = mapped_column(Text, nullable=True)
+    flags: Mapped[list[Any]] = mapped_column(JSON, nullable=False, default=list)
+    confidence: Mapped[str] = mapped_column(Text, nullable=False)
+    scored_by: Mapped[str] = mapped_column(Text, nullable=False, default="rules-v1")
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    user: Mapped["User"] = relationship("User", back_populates="scores")
+    job: Mapped["Job"] = relationship("Job", back_populates="scores")
+    run: Mapped["Run | None"] = relationship("Run")
+
+
+class FilteredOut(Base):
+    """Filtered out jobs table."""
+
+    __tablename__ = "filtered_out"
+
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "job_id",
+            "profile_version",
+            name="uq_filtered_out_user_job_profile_version",
+        ),
+        Index("ix_filtered_out_user_id", "user_id"),
+        Index("ix_filtered_out_run_id", "run_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    job_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("jobs.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    run_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("runs.id"),
+        nullable=True,
+    )
+    profile_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    rule: Mapped[str] = mapped_column(Text, nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    user: Mapped["User"] = relationship("User", back_populates="filtered_out")
+    job: Mapped["Job"] = relationship("Job", back_populates="filtered_out")
+    run: Mapped["Run | None"] = relationship("Run")
+
+
+class Digest(Base):
+    """Digests table (daily generated Excel workbook record)."""
+
+    __tablename__ = "digests"
+
+    __table_args__ = (
+        UniqueConstraint("run_id", name="uq_digests_run_id"),
+        Index("ix_digests_user_id", "user_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("runs.id"),
+        nullable=False,
+    )
+    file_path: Mapped[str] = mapped_column(Text, nullable=False)
+    job_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    filtered_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    top_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    status: Mapped[str] = mapped_column(Text, nullable=False, default="built")
+    sent_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    delivery_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    user: Mapped["User"] = relationship("User", back_populates="digests")
+    run: Mapped["Run"] = relationship("Run", back_populates="digest")

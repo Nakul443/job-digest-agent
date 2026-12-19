@@ -1,0 +1,41 @@
+{
+  "skills": [
+    {
+      "name": "Python",
+      "aliases": ["py", "python3"]
+    },
+    {
+      "name": "FastAPI",
+      "aliases": ["fast-api"]
+    },
+    {
+      "name": "PostgreSQL",
+      "aliases": ["postgres", "psql"]
+    },
+    {
+      "name": "Docker",
+      "aliases": ["containerization"]
+    }
+  ],
+  "target_title_terms": [
+    "Software Engineer",
+    "Backend Engineer",
+    "Python Developer"
+  ],
+  "excluded_title_terms": [
+    "Intern",
+    "Sales",
+    "Manager",
+    "QA"
+  ],
+  "experience_min_years": 1,
+  "experience_max_years": 4,
+  "home_location_terms": [
+    "India",
+    "Bengaluru",
+    "Bangalore",
+    "Delhi",
+    "Remote"
+  ],
+  "needs_sponsorship_abroad": true
+}
