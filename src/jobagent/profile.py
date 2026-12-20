@@ -43,6 +43,24 @@ class ProfileSchema(BaseModel):
     needs_sponsorship_abroad: bool = Field(
         default=True, description="Whether sponsorship is required abroad"
     )
+    experience_entries: list[dict[str, Any]] | None = Field(
+        default=None, description="Optional work experience entries"
+    )
+    education: list[dict[str, Any]] | None = Field(
+        default=None, description="Optional education entries"
+    )
+    projects: list[dict[str, Any]] | None = Field(
+        default=None, description="Optional project entries"
+    )
+    links: list[dict[str, Any]] | None = Field(
+        default=None, description="Optional links"
+    )
+    source: str = Field(
+        default="manual", description="Source of profile ('manual' or 'resume_llm')"
+    )
+    resume_file_id: uuid.UUID | str | None = Field(
+        default=None, description="Optional associated resume file UUID"
+    )
 
     @field_validator("skills")
     @classmethod
@@ -105,6 +123,10 @@ def _is_profile_identical(current: Profile, new_data: dict[str, Any]) -> bool:
         and current.experience_max_years == new_data["experience_max_years"]
         and current.home_location_terms == new_data["home_location_terms"]
         and current.needs_sponsorship_abroad == new_data["needs_sponsorship_abroad"]
+        and current.experience_entries == new_data.get("experience_entries")
+        and current.education == new_data.get("education")
+        and current.projects == new_data.get("projects")
+        and current.links == new_data.get("links")
     )
 
 
@@ -112,11 +134,14 @@ def save_user_profile(
     session: Session,
     user_id: uuid.UUID,
     profile_data: dict[str, Any],
+    source: str | None = None,
+    resume_file_id: uuid.UUID | str | None = None,
 ) -> tuple[Profile, bool]:
     """Validate and save a profile version.
 
     If identical to current version, returns (current_profile, False).
     Otherwise increments version, sets is_current=True, and returns (new_profile, True).
+    If history fields are absent, carries them over from current version.
     """
     user = session.get(User, user_id)
     if not user:
@@ -126,6 +151,25 @@ def save_user_profile(
     dumped = validated.model_dump()
 
     current = get_current_profile(session, user_id)
+
+    # Carry over history fields from current profile if absent in input
+    for field_name in ("experience_entries", "education", "projects", "links"):
+        if dumped.get(field_name) is None and current is not None:
+            dumped[field_name] = getattr(current, field_name, None)
+
+    # Use explicit resume_file_id / source or from dumped
+    final_source = source or dumped.get("source") or "manual"
+    raw_resume_file_id = resume_file_id or dumped.get("resume_file_id")
+    final_resume_file_id = (
+        uuid.UUID(str(raw_resume_file_id)) if raw_resume_file_id else None
+    )
+    if (
+        final_resume_file_id is None
+        and current is not None
+        and final_source == "manual"
+    ):
+        final_resume_file_id = current.resume_file_id
+
     if current and _is_profile_identical(current, dumped):
         return current, False
 
@@ -156,7 +200,53 @@ def save_user_profile(
         experience_max_years=dumped["experience_max_years"],
         home_location_terms=dumped["home_location_terms"],
         needs_sponsorship_abroad=dumped["needs_sponsorship_abroad"],
+        experience_entries=dumped.get("experience_entries"),
+        education=dumped.get("education"),
+        projects=dumped.get("projects"),
+        links=dumped.get("links"),
+        source=final_source,
+        resume_file_id=final_resume_file_id,
     )
     session.add(new_profile)
     session.commit()
     return new_profile, True
+
+
+def count_eligible_unscored_jobs(
+    session: Session, user_id: uuid.UUID, profile_version: int
+) -> int:
+    """Count unsent jobs seen within the last 14 days that have no score or filter for profile_version."""
+    import datetime
+    from jobagent.db.models import FilteredOut, Job, Score
+
+    cutoff = datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=14)
+    all_job_ids = set(
+        session.scalars(
+            select(Job.id).where(
+                Job.user_id == user_id,
+                Job.status.in_(["normalized", "scored", "filtered"]),
+                Job.created_at >= cutoff,
+            )
+        ).all()
+    )
+    if not all_job_ids:
+        return 0
+
+    evaluated_ids = set(
+        session.scalars(
+            select(Score.job_id).where(
+                Score.user_id == user_id,
+                Score.profile_version == profile_version,
+            )
+        ).all()
+    )
+    evaluated_ids.update(
+        session.scalars(
+            select(FilteredOut.job_id).where(
+                FilteredOut.user_id == user_id,
+                FilteredOut.profile_version == profile_version,
+            )
+        ).all()
+    )
+
+    return len(all_job_ids - evaluated_ids)

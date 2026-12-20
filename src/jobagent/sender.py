@@ -119,6 +119,8 @@ def format_digest_body(
     failed_emails_count: int = 0,
     partial_emails_count: int = 0,
     limited_info_count: int = 0,
+    llm_failed_count: int = 0,
+    llm_unreachable: bool = False,
 ) -> str:
     """Build short plain-text email body per Section 11.2."""
     lines: list[str] = []
@@ -154,6 +156,14 @@ def format_digest_body(
     if limited_info_count > 0:
         attention_lines.append(
             f"Notice: {limited_info_count} jobs were scored on limited information."
+        )
+    if llm_failed_count > 0:
+        attention_lines.append(
+            f"Notice: {llm_failed_count} jobs were scored by rules only because the LLM failed."
+        )
+    if llm_unreachable:
+        attention_lines.append(
+            "Notice: Scoring step stopped because the LLM provider was unreachable."
         )
 
     if attention_lines:
@@ -250,6 +260,11 @@ def send_daily_digest(
     failed_emails = sum(1 for e in raw_emails_run if e.status == "failed")
     partial_emails = sum(1 for e in raw_emails_run if e.status == "partial")
     limited_info_count = sum(1 for s in scores if "limited_info" in (s.flags or []))
+    llm_failed_count = sum(1 for s in scores if s.llm_status == "failed")
+    llm_unreachable = bool(
+        run.current_step == "scorer_stopped_llm_unreachable"
+        or (run.error_note and "unreachable" in run.error_note.lower())
+    )
 
     subject = format_digest_subject(run.run_date, job_count, top_score)
     body = format_digest_body(
@@ -260,6 +275,8 @@ def send_daily_digest(
         failed_emails_count=failed_emails,
         partial_emails_count=partial_emails,
         limited_info_count=limited_info_count,
+        llm_failed_count=llm_failed_count,
+        llm_unreachable=llm_unreachable,
     )
 
     # Delivery with retries

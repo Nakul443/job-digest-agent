@@ -20,6 +20,9 @@ class Settings(BaseSettings):
     GOOGLE_CLIENT_SECRETS_FILE: str | None = None
     TOKEN_ENCRYPTION_KEY: str | None = None
     OUTPUT_DIR: str = "./output"
+    DATA_DIR: str = "./data"
+    OLLAMA_HOST: str | None = None
+    GEMINI_PACING_SECONDS: float = 4.5
     SMTP_USER: str | None = None
     SMTP_APP_PASSWORD: str | None = None
 

@@ -104,3 +104,56 @@ Until the Scheduler is introduced, run pipeline stages in this order:
 4. **Score**: `python3 -m jobagent.cli score --user-id <USER_UUID>`
 5. **Build Excel**: `python3 -m jobagent.cli digest --user-id <USER_UUID>`
 6. **Send Email**: `python3 -m jobagent.cli send --user-id <USER_UUID>`
+
+## Phase 4: Intelligence & LLM Setup
+
+### 1. LLM Provider Setup & Health Check
+
+The system supports swappable backends: **Ollama** (local) and **Google Gemini** (hosted).
+
+- **Ollama Setup:**
+  Ensure Ollama is running (`ollama serve`) and pull your desired model (e.g. `qwen2.5:7b`):
+  ```bash
+  ollama pull qwen2.5:7b
+  ```
+
+- **Gemini Key Storage:**
+  Store your Google AI Studio API key securely (stored encrypted in `connections` table, never printed):
+  ```bash
+  python3 -m jobagent.cli set-llm-key --user-id <USER_UUID> --provider gemini
+  ```
+
+- **Configure Provider Settings:**
+  Set primary and optional fallback providers:
+  ```bash
+  python3 -m jobagent.cli set-llm-settings --user-id <USER_UUID> --provider ollama --model qwen2.5:7b --fallback-provider gemini --fallback-model gemini-2.0-flash
+  ```
+
+- **Run LLM Health Check:**
+  Verify that the provider and model are reachable:
+  ```bash
+  python3 -m jobagent.cli llm-check --user-id <USER_UUID>
+  python3 -m jobagent.cli llm-check --user-id <USER_UUID> --fallback
+  ```
+
+### 2. Resume Parsing & Onboarding (Sub-phase 4D)
+
+- **Run Onboarding with Resume PDF:**
+  Extracts structured skills and work history from a text-based PDF into `profile_draft.json`:
+  ```bash
+  python3 -m jobagent.cli onboard --user-id <USER_UUID> --resume-file /path/to/resume.pdf
+  ```
+  *(If using a hosted provider like Gemini, add `--confirm-hosted` or confirm interactively).*
+
+- **Check Readiness:**
+  Inspect onboarding checklist (confirmed profile, target titles, Gmail OAuth, LLM health, recipient email):
+  ```bash
+  python3 -m jobagent.cli onboard --user-id <USER_UUID> --readiness-only
+  ```
+
+- **Review and Confirm Profile:**
+  Open and edit `profile_draft.json` if needed, then confirm as active profile version:
+  ```bash
+  python3 -m jobagent.cli confirm-profile --user-id <USER_UUID> --file profile_draft.json
+  ```
+

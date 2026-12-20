@@ -77,6 +77,12 @@ class User(Base):
     digests: Mapped[list["Digest"]] = relationship(
         "Digest", back_populates="user", cascade="all, delete-orphan"
     )
+    llm_calls: Mapped[list["LLMCall"]] = relationship(
+        "LLMCall", back_populates="user", cascade="all, delete-orphan"
+    )
+    resume_files: Mapped[list["ResumeFile"]] = relationship(
+        "ResumeFile", back_populates="user", cascade="all, delete-orphan"
+    )
 
 
 class UserSettings(Base):
@@ -98,6 +104,8 @@ class UserSettings(Base):
     )
     llm_provider: Mapped[str | None] = mapped_column(Text, nullable=True)
     llm_model: Mapped[str | None] = mapped_column(Text, nullable=True)
+    fallback_llm_provider: Mapped[str | None] = mapped_column(Text, nullable=True)
+    fallback_llm_model: Mapped[str | None] = mapped_column(Text, nullable=True)
     daily_llm_call_cap: Mapped[int] = mapped_column(
         Integer, nullable=False, default=150
     )
@@ -150,6 +158,7 @@ class Run(Base):
     digest: Mapped["Digest | None"] = relationship(
         "Digest", back_populates="run", uselist=False
     )
+    llm_calls: Mapped[list["LLMCall"]] = relationship("LLMCall", back_populates="run")
 
 
 class RawEmail(Base):
@@ -391,6 +400,44 @@ class JobSource(Base):
     )
 
 
+class ResumeFile(Base):
+    """Resume files table."""
+
+    __tablename__ = "resume_files"
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "sha256", name="uq_resume_files_user_id_sha256"),
+        Index("ix_resume_files_user_id", "user_id"),
+        Index(
+            "uq_resume_files_user_id_is_current",
+            "user_id",
+            unique=True,
+            postgresql_where=text("is_current = true"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    file_path: Mapped[str] = mapped_column(Text, nullable=False)
+    original_name: Mapped[str] = mapped_column(Text, nullable=False)
+    sha256: Mapped[str] = mapped_column(Text, nullable=False)
+    is_current: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    user: Mapped["User"] = relationship("User", back_populates="resume_files")
+    profiles: Mapped[list["Profile"]] = relationship(
+        "Profile", back_populates="resume_file"
+    )
+
+
 class Profile(Base):
     """Profiles table (one row per version)."""
 
@@ -432,11 +479,24 @@ class Profile(Base):
     needs_sponsorship_abroad: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True
     )
+    experience_entries: Mapped[list[Any] | None] = mapped_column(JSON, nullable=True)
+    education: Mapped[list[Any] | None] = mapped_column(JSON, nullable=True)
+    projects: Mapped[list[Any] | None] = mapped_column(JSON, nullable=True)
+    links: Mapped[list[Any] | None] = mapped_column(JSON, nullable=True)
+    source: Mapped[str] = mapped_column(Text, nullable=False, default="manual")
+    resume_file_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("resume_files.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
 
     user: Mapped["User"] = relationship("User", back_populates="profiles")
+    resume_file: Mapped["ResumeFile | None"] = relationship(
+        "ResumeFile", back_populates="profiles"
+    )
 
 
 class Score(Base):
@@ -475,6 +535,12 @@ class Score(Base):
     )
     profile_version: Mapped[int] = mapped_column(Integer, nullable=False)
     score: Mapped[int] = mapped_column(Integer, nullable=False)
+    rule_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    llm_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    missing_skills: Mapped[list[Any] | None] = mapped_column(JSON, nullable=True)
+    llm_provider: Mapped[str | None] = mapped_column(Text, nullable=True)
+    llm_model: Mapped[str | None] = mapped_column(Text, nullable=True)
+    llm_status: Mapped[str] = mapped_column(Text, nullable=False, default="not_run")
     reason: Mapped[str] = mapped_column(Text, nullable=False)
     matched_skills: Mapped[list[Any]] = mapped_column(
         JSON, nullable=False, default=list
@@ -577,3 +643,40 @@ class Digest(Base):
 
     user: Mapped["User"] = relationship("User", back_populates="digests")
     run: Mapped["Run"] = relationship("Run", back_populates="digest")
+
+
+class LLMCall(Base):
+    """LLM calls table (metadata only, never content)."""
+
+    __tablename__ = "llm_calls"
+
+    __table_args__ = (
+        Index("ix_llm_calls_user_id", "user_id"),
+        Index("ix_llm_calls_run_id", "run_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    run_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("runs.id"),
+        nullable=True,
+    )
+    task: Mapped[str] = mapped_column(Text, nullable=False)
+    provider: Mapped[str] = mapped_column(Text, nullable=False)
+    model: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False)
+    attempt: Mapped[int] = mapped_column(Integer, nullable=False)
+    latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    user: Mapped["User"] = relationship("User", back_populates="llm_calls")
+    run: Mapped["Run | None"] = relationship("Run", back_populates="llm_calls")

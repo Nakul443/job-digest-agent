@@ -4,11 +4,14 @@ cryptography==45.0.7
 google-api-python-client==2.204.1
 google-auth-httplib2==0.4.4
 google-auth-oauthlib==1.6.0
+google-genai==3.11.1
 lxml==6.2.1
+ollama==0.6.5
 openpyxl==3.1.5
 psycopg[binary]==3.3.10
 pydantic==2.14.4
 pydantic-settings==2.16.4
+pypdf==5.9.0
 pytest==9.2.0
 python-dotenv==1.2.4
 RapidFuzz==3.14.7

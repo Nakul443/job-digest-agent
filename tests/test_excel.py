@@ -76,6 +76,7 @@ def test_1_workbook_has_three_tabs_and_exact_column_order() -> None:
         "Location",
         "Work mode",
         "Matched skills",
+        "Missing skills",
         "Experience required",
         "Sponsorship",
         "Flags",

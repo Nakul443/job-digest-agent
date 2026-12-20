@@ -15,7 +15,7 @@ Features:
 import datetime
 import re
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -128,11 +128,12 @@ class JobRowData:
     location: str | None
     work_mode: str | None
     matched_skills: list[str]
-    experience_required: str | None
-    sponsorship: str | None
-    flags: list[str]
-    seen_on: list[str]
-    other_links: str | None
+    missing_skills: list[str] = field(default_factory=list)
+    experience_required: str | None = None
+    sponsorship: str | None = None
+    flags: list[str] = field(default_factory=list)
+    seen_on: list[str] = field(default_factory=list)
+    other_links: str | None = None
 
 
 @dataclass
@@ -174,6 +175,7 @@ def build_digest_workbook(
         "Location",
         "Work mode",
         "Matched skills",
+        "Missing skills",
         "Experience required",
         "Sponsorship",
         "Flags",
@@ -203,6 +205,7 @@ def build_digest_workbook(
     for row_idx, j in enumerate(display_jobs, start=2):
         sponsorship_val = j.sponsorship if "outside_home_location" in j.flags else ""
         skills_str = ", ".join(j.matched_skills) if j.matched_skills else ""
+        missing_skills_str = ", ".join(j.missing_skills) if j.missing_skills else ""
         flags_str = ", ".join(j.flags) if j.flags else ""
         seen_str = ", ".join(j.seen_on) if j.seen_on else ""
 
@@ -215,6 +218,7 @@ def build_digest_workbook(
             sanitize_text(j.location),
             sanitize_text(j.work_mode),
             sanitize_text(skills_str),
+            sanitize_text(missing_skills_str),
             sanitize_text(j.experience_required),
             sanitize_text(sponsorship_val),
             sanitize_text(flags_str),
@@ -246,7 +250,7 @@ def build_digest_workbook(
         for c in range(1, len(job_headers) + 1):
             ws_jobs.cell(row=row_idx, column=c).border = THIN_BORDER
 
-    # Add Dropdown Validation for Application status (column 14)
+    # Add Dropdown Validation for Application status (column 15: O)
     dv = DataValidation(
         type="list",
         formula1='"applied,interview,rejected"',
@@ -254,9 +258,9 @@ def build_digest_workbook(
     )
     ws_jobs.add_data_validation(dv)
     if len(display_jobs) > 0:
-        dv.add(f"N2:N{len(display_jobs) + 1}")
+        dv.add(f"O2:O{len(display_jobs) + 1}")
     else:
-        dv.add("N2:N10")
+        dv.add("O2:O10")
 
     # Set filter range on jobs sheet
     max_job_row = max(len(display_jobs) + 1, 1)
@@ -464,6 +468,7 @@ def build_daily_digest(
                 location=job.location if job else None,
                 work_mode=job.work_mode if job else None,
                 matched_skills=s.matched_skills or [],
+                missing_skills=s.missing_skills or [],
                 experience_required=s.experience_required,
                 sponsorship=s.sponsorship,
                 flags=flags_list,
@@ -530,11 +535,23 @@ def build_daily_digest(
         else:
             rules_tally[f.rule] = rules_tally.get(f.rule, 0) + 1
 
+    llm_failed_count = sum(1 for s in scores if s.llm_status == "failed")
+    providers_used = set(
+        f"{s.llm_provider} ({s.llm_model})"
+        for s in scores
+        if s.llm_provider and s.llm_model
+    )
+    scored_by_val = (
+        ", ".join(sorted(providers_used)) if providers_used else "rules only"
+    )
+
     summary_data = {
         "Run Date": str(run.run_date),
         "User Email": user.email,
         "Profile Version": str(profile_version_val),
         "Scorer": scorer_name_val,
+        "Scored by": scored_by_val,
+        "Jobs scored by rules only because the LLM failed": llm_failed_count,
         "Emails Read": run.emails_read,
         "Emails Skipped": run.emails_skipped,
         "Failed / Partial Emails": f"{failed_emails} failed, {partial_emails} partial",

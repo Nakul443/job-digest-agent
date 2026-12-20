@@ -57,7 +57,9 @@ token.json
 .coverage
 htmlcov/
 
-# Phase 3 user profile and generated output
+# Phase 3 and Phase 4 generated output and data
 output/
+data/
 profile.json
+profile_draft.json
 *.xlsx
