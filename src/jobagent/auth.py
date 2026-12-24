@@ -108,6 +108,20 @@ def load_user_gmail_credentials(
     decrypted = decrypt_payload(conn.encrypted_payload)
     token_dict = json.loads(decrypted)
 
+    # A stored payload without a refresh token can never be renewed -> needs re-auth
+    if not token_dict.get("refresh_token"):
+        user = session.get(User, user_id)
+        if user:
+            user.needs_reauth = True
+            session.commit()
+        return None
+
+    expiry_val = None
+    if token_dict.get("expiry"):
+        import datetime
+
+        expiry_val = datetime.datetime.fromisoformat(token_dict["expiry"])
+
     creds = Credentials(
         token=token_dict.get("token"),
         refresh_token=token_dict.get("refresh_token"),
@@ -115,6 +129,7 @@ def load_user_gmail_credentials(
         client_id=token_dict.get("client_id"),
         client_secret=token_dict.get("client_secret"),
         scopes=token_dict.get("scopes", GMAIL_READONLY_SCOPE),
+        expiry=expiry_val,
     )
 
     try:

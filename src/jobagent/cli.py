@@ -1,23 +1,15 @@
-"""Command-line interface for job-digest-agent operations."""
+"""Command-line interface for job-digest-agent operations.
 
-"""
-1. `main()` parses CLI subcommands (`auth`, `ingest`, `parse`) with `--user-id`
-    and dispatches to their handler functions (note: `ingest` is registered twice).
-2. `handle_auth()` verifies the `User` UUID in Postgres, runs `run_oauth_flow()`,
-    and saves the encrypted Gmail token via `save_user_gmail_credentials()`.
-3. `handle_ingest()` verifies the user, calls `ingest_user_emails()`,
-    prints the saved count, or exits 1 on error.
-4. `handle_parse()` lazily imports `process_unparsed_emails()`,
-    runs it for the user, and prints the parsed/partial/failed/skipped/job counts.
-5. Each handler wraps its work in `get_db_session()`
-    so the DB session closes automatically after execution.
+Dispatches subcommands via argparse and manages database sessions for each handler.
 """
 
 import argparse
 import getpass
+from pathlib import Path
 import re
 import sys
 import uuid
+from typing import Any
 
 from sqlalchemy import select
 
@@ -1067,7 +1059,7 @@ def handle_read_form(args: argparse.Namespace) -> None:
     from jobagent.prefill.facade import BrowserFacade
 
     adapter = _get_adapter_for_platform(args.platform)
-    with BrowserFacade(adapter=adapter, headless=False) as facade:
+    with BrowserFacade(adapter=adapter) as facade:
         blocker, note = facade.open_form(args.url)
         if blocker != "none":
             print(f"Blocker detected: {blocker} ({note})")
@@ -1102,7 +1094,7 @@ def handle_fill_demo(args: argparse.Namespace) -> None:
         )
         resume_path = resume.file_path if resume else None
 
-    with BrowserFacade(adapter=adapter, headless=False) as facade:
+    with BrowserFacade(adapter=adapter) as facade:
         blocker, note = facade.open_form(args.url)
         if blocker != "none":
             print(f"Blocker detected: {blocker} ({note})")
@@ -1181,61 +1173,148 @@ def handle_prefill(args: argparse.Namespace) -> None:
         )
 
 
-def main() -> None:
-    """Main CLI entry point using argparse."""
+def add_user_selector_args(
+    subparser: argparse.ArgumentParser,
+    *,
+    allow_email_alias: bool = False,
+    positional_email: bool = False,
+    required: bool = True,
+) -> None:
+    """Add mutually exclusive --user-id / --user-email arguments to a subparser."""
+    if positional_email:
+        subparser.add_argument(
+            "email",
+            nargs="?",
+            help="User email address (positional; or pass --user-email / --user-id)",
+        )
+        group = subparser.add_mutually_exclusive_group(required=False)
+        group.add_argument("--user-id", dest="user_id", help="User UUID")
+        group.add_argument("--user-email", dest="user_email", help="User email address")
+        return
+
+    group = subparser.add_mutually_exclusive_group(required=required)
+    group.add_argument("--user-id", dest="user_id", help="User UUID")
+    if allow_email_alias:
+        group.add_argument(
+            "--user-email",
+            "--email",
+            dest="user_email",
+            help="User email address",
+        )
+    else:
+        group.add_argument("--user-email", dest="user_email", help="User email address")
+
+
+def resolve_user_from_args(session: Any, args: argparse.Namespace) -> User:
+    """Resolve User from parsed CLI args (either --user-id or --user-email/email), or exit cleanly."""
+    from jobagent.users import resolve_user
+
+    uid = getattr(args, "user_id", None)
+    email_val = getattr(args, "user_email", None) or getattr(args, "email", None)
+    try:
+        return resolve_user(session, user_id=uid, user_email=email_val)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+
+def handle_create_user(args: argparse.Namespace) -> None:
+    """Create a user (status='incomplete') and default user_settings row."""
+    from jobagent.users import create_user_with_settings
+
+    with get_db_session() as session:
+        try:
+            user, created = create_user_with_settings(session, args.email)
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            sys.exit(1)
+
+        if created:
+            print(f"Created user: {user.email} (id={user.id}, status={user.status})")
+        else:
+            print(f"User already exists: {user.email} (id={user.id}, status={user.status})")
+
+
+def handle_list_users(args: argparse.Namespace) -> None:
+    """List all users with id, email, status, needs_reauth, and run_time."""
+    from jobagent.users import list_all_users
+
+    with get_db_session() as session:
+        users = list_all_users(session)
+        if not users:
+            print("No users found.")
+            return
+        print(f"{'USER ID':<38} {'EMAIL':<30} {'STATUS':<12} {'REAUTH':<8} {'RUN TIME'}")
+        print("-" * 102)
+        for u in users:
+            reauth_str = "YES" if u.needs_reauth else "no"
+            rt_str = u.run_time or "-"
+            print(f"{str(u.id):<38} {u.email:<30} {u.status:<12} {reauth_str:<8} {rt_str}")
+
+
+_NON_USER_COMMANDS = {"create-user", "list-users", "snapshot-form", "read-form"}
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Build and return the main CLI argparse parser."""
     parser = argparse.ArgumentParser(description="Job Digest Agent CLI")
     subparsers = parser.add_subparsers(dest="command", required=True)
+
+    # Subcommand: create-user
+    create_user_parser = subparsers.add_parser(
+        "create-user",
+        help="Create a new user (status='incomplete') and default settings row",
+    )
+    create_user_parser.add_argument("--email", required=True, help="User email address")
+    create_user_parser.set_defaults(func=handle_create_user)
+
+    # Subcommand: list-users
+    list_users_parser = subparsers.add_parser(
+        "list-users",
+        help="List all users with id, email, status, needs_reauth, and run_time",
+    )
+    list_users_parser.set_defaults(func=handle_list_users)
 
     # Subcommand: auth
     auth_parser = subparsers.add_parser(
         "auth", help="Connect user Gmail account via OAuth"
     )
-    auth_parser.add_argument("--user-id", required=True, help="User UUID to connect")
+    add_user_selector_args(auth_parser)
     auth_parser.set_defaults(func=handle_auth)
 
     # Subcommand: ingest
     ingest_parser = subparsers.add_parser(
         "ingest", help="Ingest job alert emails from Gmail"
     )
-    ingest_parser.add_argument(
-        "--user-id", required=True, help="User UUID to ingest emails for"
-    )
+    add_user_selector_args(ingest_parser)
     ingest_parser.set_defaults(func=handle_ingest)
 
     # Subcommand: parse
     parse_parser = subparsers.add_parser(
         "parse", help="Parse unparsed emails into job records"
     )
-    parse_parser.add_argument(
-        "--user-id", required=True, help="User UUID to parse emails for"
-    )
+    add_user_selector_args(parse_parser)
     parse_parser.set_defaults(func=handle_parse)
 
     # Subcommand: normalize
     normalize_parser = subparsers.add_parser(
         "normalize", help="Normalize and deduplicate parsed jobs"
     )
-    normalize_parser.add_argument(
-        "--user-id", required=True, help="User UUID to normalize jobs for"
-    )
+    add_user_selector_args(normalize_parser)
     normalize_parser.set_defaults(func=handle_normalize)
 
     # Subcommand: fetch
     fetch_parser = subparsers.add_parser(
         "fetch", help="Fetch full job descriptions and application links"
     )
-    fetch_parser.add_argument(
-        "--user-id", required=True, help="User UUID to fetch job details for"
-    )
+    add_user_selector_args(fetch_parser)
     fetch_parser.set_defaults(func=handle_fetch)
 
     # Subcommand: profile
     profile_parser = subparsers.add_parser(
         "profile", help="Load or update user profile from a JSON file"
     )
-    profile_parser.add_argument(
-        "--user-id", required=True, help="User UUID to associate profile with"
-    )
+    add_user_selector_args(profile_parser)
     profile_parser.add_argument(
         "--file", required=True, help="Path to profile JSON file"
     )
@@ -1243,11 +1322,9 @@ def main() -> None:
 
     # Subcommand: score
     score_parser = subparsers.add_parser(
-        "score", help="Score normalized jobs against current profile"
+        "score", help="Score detailed jobs against current profile"
     )
-    score_parser.add_argument(
-        "--user-id", required=True, help="User UUID to score jobs for"
-    )
+    add_user_selector_args(score_parser)
     score_parser.add_argument(
         "--rescore-days",
         type=int,
@@ -1260,16 +1337,12 @@ def main() -> None:
     digest_parser = subparsers.add_parser(
         "digest", help="Build daily Excel digest workbook"
     )
-    digest_parser.add_argument(
-        "--user-id", required=True, help="User UUID to build digest for"
-    )
+    add_user_selector_args(digest_parser)
     digest_parser.set_defaults(func=handle_digest)
 
     # Subcommand: send
     send_parser = subparsers.add_parser("send", help="Send daily digest email to user")
-    send_parser.add_argument(
-        "--user-id", required=True, help="User UUID to send digest for"
-    )
+    add_user_selector_args(send_parser)
     send_parser.set_defaults(func=handle_send)
 
     # Subcommand: llm-check
@@ -1277,9 +1350,7 @@ def main() -> None:
         "llm-check",
         help="Run health check for user's configured LLM provider and model",
     )
-    llm_check_parser.add_argument(
-        "--user-id", required=True, help="User UUID to check LLM for"
-    )
+    add_user_selector_args(llm_check_parser)
     llm_check_parser.add_argument(
         "--fallback",
         action="store_true",
@@ -1293,9 +1364,7 @@ def main() -> None:
         "set-llm-key",
         help="Securely store API key for an LLM provider via hidden prompt",
     )
-    set_key_parser.add_argument(
-        "--user-id", required=True, help="User UUID to store key for"
-    )
+    add_user_selector_args(set_key_parser)
     set_key_parser.add_argument(
         "--provider",
         default="gemini",
@@ -1308,9 +1377,7 @@ def main() -> None:
         "set-llm-settings",
         help="Configure LLM provider, model, and optional fallback provider",
     )
-    set_settings_parser.add_argument(
-        "--user-id", required=True, help="User UUID to update settings for"
-    )
+    add_user_selector_args(set_settings_parser)
     set_settings_parser.add_argument(
         "--provider",
         choices=["ollama", "gemini"],
@@ -1335,9 +1402,7 @@ def main() -> None:
         "confirm-profile",
         help="Validate and confirm profile_draft.json as a new active profile version",
     )
-    confirm_parser.add_argument(
-        "--user-id", required=True, help="User UUID to confirm profile for"
-    )
+    add_user_selector_args(confirm_parser)
     confirm_parser.add_argument(
         "--file",
         default="profile_draft.json",
@@ -1350,7 +1415,7 @@ def main() -> None:
         "onboard",
         help="Run onboarding workflow (configure LLM, health check, upload and parse resume)",
     )
-    onboard_parser.add_argument("--user-id", required=True, help="User UUID to onboard")
+    add_user_selector_args(onboard_parser)
     onboard_parser.add_argument(
         "--resume-file",
         help="Path to text-based resume PDF",
@@ -1379,10 +1444,7 @@ def main() -> None:
         "dispatch",
         help="Run daily pipeline dispatcher for active due users",
     )
-    dispatch_parser.add_argument(
-        "--user-email",
-        help="Optional target user email to dispatch only that user",
-    )
+    add_user_selector_args(dispatch_parser, required=False)
     dispatch_parser.set_defaults(func=handle_dispatch)
 
     # Subcommand: set-run-time
@@ -1390,11 +1452,7 @@ def main() -> None:
         "set-run-time",
         help="Set or clear daily run time for a user (HH:MM 24-hr format)",
     )
-    set_run_time_parser.add_argument(
-        "--email",
-        required=True,
-        help="User email address",
-    )
+    add_user_selector_args(set_run_time_parser, allow_email_alias=True)
     set_run_time_parser.add_argument(
         "--time",
         help="Daily run time in HH:MM format (24-hour machine local time)",
@@ -1412,10 +1470,7 @@ def main() -> None:
         "activate-user",
         help="Activate an onboarded user after verifying all readiness checks",
     )
-    activate_parser.add_argument(
-        "email",
-        help="User email address to activate",
-    )
+    add_user_selector_args(activate_parser, positional_email=True)
     activate_parser.set_defaults(func=handle_activate_user)
 
     # Subcommand: deactivate-user
@@ -1423,10 +1478,7 @@ def main() -> None:
         "deactivate-user",
         help="Deactivate a user to stop daily dispatch runs",
     )
-    deactivate_parser.add_argument(
-        "email",
-        help="User email address to deactivate",
-    )
+    add_user_selector_args(deactivate_parser, positional_email=True)
     deactivate_parser.set_defaults(func=handle_deactivate_user)
 
     # Subcommand: history
@@ -1434,11 +1486,7 @@ def main() -> None:
         "history",
         help="View recent daily run history and re-auth state for a user",
     )
-    history_parser.add_argument(
-        "--email",
-        required=True,
-        help="User email address",
-    )
+    add_user_selector_args(history_parser, allow_email_alias=True)
     history_parser.add_argument(
         "--days",
         type=int,
@@ -1452,9 +1500,7 @@ def main() -> None:
         "answers-init",
         help="Interactive walkthrough to populate starter answers bank",
     )
-    answers_init_parser.add_argument(
-        "--user-email", required=True, help="User email address"
-    )
+    add_user_selector_args(answers_init_parser)
     answers_init_parser.set_defaults(func=handle_answers_init)
 
     # Subcommand: answers-set (Phase 6A)
@@ -1462,9 +1508,7 @@ def main() -> None:
         "answers-set",
         help="Add or update an entry in the answers bank",
     )
-    answers_set_parser.add_argument(
-        "--user-email", required=True, help="User email address"
-    )
+    add_user_selector_args(answers_set_parser)
     answers_set_parser.add_argument("--key", required=True, help="Unique answer key")
     answers_set_parser.add_argument(
         "--patterns",
@@ -1491,9 +1535,7 @@ def main() -> None:
         "answers-list",
         help="List all stored answers grouped by category",
     )
-    answers_list_parser.add_argument(
-        "--user-email", required=True, help="User email address"
-    )
+    add_user_selector_args(answers_list_parser)
     answers_list_parser.set_defaults(func=handle_answers_list)
 
     # Subcommand: answers-delete (Phase 6A)
@@ -1501,9 +1543,7 @@ def main() -> None:
         "answers-delete",
         help="Delete an entry from the answers bank by key",
     )
-    answers_delete_parser.add_argument(
-        "--user-email", required=True, help="User email address"
-    )
+    add_user_selector_args(answers_delete_parser)
     answers_delete_parser.add_argument("--key", required=True, help="Key to delete")
     answers_delete_parser.set_defaults(func=handle_answers_delete)
 
@@ -1512,9 +1552,7 @@ def main() -> None:
         "list-jobs",
         help="List recent scored jobs with id, score, platform, and application status",
     )
-    list_jobs_parser.add_argument(
-        "--user-email", required=True, help="User email address"
-    )
+    add_user_selector_args(list_jobs_parser)
     list_jobs_parser.add_argument(
         "--limit", type=int, default=20, help="Max jobs to show (default: 20)"
     )
@@ -1528,9 +1566,7 @@ def main() -> None:
         "mark",
         help="Mark an application status (applied, interview, rejected)",
     )
-    mark_parser.add_argument(
-        "--user-email", required=True, help="User email address"
-    )
+    add_user_selector_args(mark_parser)
     mark_parser.add_argument("--job-id", required=True, help="Job UUID")
     mark_parser.add_argument(
         "--status",
@@ -1545,9 +1581,7 @@ def main() -> None:
         "cheat-sheet",
         help="Generate self-contained HTML cheat sheet for a job and open in browser",
     )
-    cheat_sheet_parser.add_argument(
-        "--user-email", required=True, help="User email address"
-    )
+    add_user_selector_args(cheat_sheet_parser)
     cheat_sheet_parser.add_argument("--job-id", help="Job UUID")
     cheat_sheet_parser.add_argument("--link", help="Job apply link")
     cheat_sheet_parser.add_argument(
@@ -1569,9 +1603,7 @@ def main() -> None:
         "prefill-llm-demo",
         help="Developer demo: run map_fields and draft_answer on made-up sample data",
     )
-    prefill_demo_parser.add_argument(
-        "--user-email", required=True, help="User email address"
-    )
+    add_user_selector_args(prefill_demo_parser)
     prefill_demo_parser.set_defaults(func=handle_prefill_llm_demo)
 
     # Subcommand: snapshot-form (Phase 6C/6D developer command)
@@ -1601,7 +1633,7 @@ def main() -> None:
         "fill-demo",
         help="Developer command: deterministically fill bank-matched fields (no LLM, never submits)",
     )
-    fill_demo_parser.add_argument("--user-email", required=True, help="User email")
+    add_user_selector_args(fill_demo_parser)
     fill_demo_parser.add_argument("--url", required=True, help="Form URL")
     fill_demo_parser.add_argument(
         "--platform", choices=["greenhouse", "lever"], default="greenhouse"
@@ -1613,9 +1645,7 @@ def main() -> None:
         "prefill",
         help="Open a Greenhouse or Lever form in a visible browser and prefill it (never submits)",
     )
-    prefill_parser.add_argument(
-        "--user-email", required=True, help="User email address"
-    )
+    add_user_selector_args(prefill_parser)
     prefill_parser.add_argument("--job-id", help="Job UUID (from list-jobs)")
     prefill_parser.add_argument("--link", help="Job apply link")
     prefill_parser.add_argument(
@@ -1626,7 +1656,28 @@ def main() -> None:
     )
     prefill_parser.set_defaults(func=handle_prefill)
 
+    return parser
+
+
+def main() -> None:
+    """Main CLI entry point using argparse."""
+    parser = build_parser()
     args = parser.parse_args()
+
+    # Resolve user centrally for all user-scoped commands so every command works with --user-id or --user-email
+    if args.command == "dispatch":
+        if getattr(args, "user_id", None) or getattr(args, "user_email", None):
+            with get_db_session() as session:
+                user = resolve_user_from_args(session, args)
+                args.user_id = str(user.id)
+                args.user_email = user.email
+    elif args.command not in _NON_USER_COMMANDS:
+        with get_db_session() as session:
+            user = resolve_user_from_args(session, args)
+            args.user_id = str(user.id)
+            args.user_email = user.email
+            args.email = user.email
+
     args.func(args)
 
 

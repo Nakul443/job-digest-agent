@@ -331,6 +331,7 @@ def test_11_limited_info_capped_and_flagged(standard_profile: Profile) -> None:
     assert res.action == "score"
     assert "limited_info" in res.flags
     assert res.confidence == "low"
+    assert res.score is not None
     assert res.score <= LIMITED_INFO_MAX_SCORE
 
 
@@ -785,6 +786,7 @@ def test_4c_7_daily_cap_and_highest_rule_first(
 ) -> None:
     """7. Jobs beyond the cap stay unscored and the highest rule scores are scored first."""
     # Set daily cap to 2
+    assert scorer_user.settings is not None
     scorer_user.settings.daily_llm_call_cap = 2
     db_session_3b.commit()
 

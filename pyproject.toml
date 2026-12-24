@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "job-digest-agent"
+version = "0.6.0"
+description = "Daily job digest and application prefill agent"
+requires-python = ">=3.14"
+dynamic = ["dependencies"]
+
+[project.scripts]
+jobagent = "jobagent.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["requirements.txt"]}
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

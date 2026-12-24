@@ -39,7 +39,7 @@ def test_1_lever_fixture_read_fill_read_back_resume_and_blockers(
     assert is_sensitive_field(by_id["veteran"].label, by_id["veteran"].section_heading) is True
 
     # Fill and read-back via BrowserFacade
-    with BrowserFacade(adapter=adapter, delay_ms=0, headless=False) as facade:
+    with BrowserFacade(adapter=adapter, delay_ms=0) as facade:
         blocker, _ = facade.open_form(fixture_path.as_uri())
         assert blocker == "none"
 
@@ -67,7 +67,7 @@ def test_2_lever_never_submit_guard(
     adapter = LeverAdapter()
     fixture_url = (LEVER_FIXTURES_DIR / "sample_lever.html").resolve().as_uri()
 
-    with BrowserFacade(adapter=adapter, delay_ms=0, headless=False) as facade:
+    with BrowserFacade(adapter=adapter, delay_ms=0) as facade:
         facade.open_form(fixture_url)
         # Attempting to fill the submit button raises NeverSubmitError
         from jobagent.prefill.fields import FormField
@@ -95,7 +95,7 @@ def test_3_lever_posting_page_href_navigation_without_click(
     )
 
     adapter = LeverAdapter()
-    with BrowserFacade(adapter=adapter, delay_ms=0, headless=False) as facade:
+    with BrowserFacade(adapter=adapter, delay_ms=0) as facade:
         blocker, _ = facade.open_form(posting_file.resolve().as_uri())
         assert blocker == "none"
         fields = facade.read_fields()
@@ -110,10 +110,10 @@ def test_4_cross_platform_url_refused() -> None:
     gh_url = "https://boards.greenhouse.io/acme/jobs/123"
     lever_url = "https://jobs.lever.co/leverco/abc-123/apply"
 
-    with BrowserFacade(adapter=lever_adapter, delay_ms=0, headless=False) as lever_facade:
+    with BrowserFacade(adapter=lever_adapter, delay_ms=0) as lever_facade:
         with pytest.raises(ValueError, match="does not match platform 'lever'"):
             lever_facade.open_form(gh_url)
 
-    with BrowserFacade(adapter=gh_adapter, delay_ms=0, headless=False) as gh_facade:
+    with BrowserFacade(adapter=gh_adapter, delay_ms=0) as gh_facade:
         with pytest.raises(ValueError, match="does not match platform 'greenhouse'"):
             gh_facade.open_form(lever_url)

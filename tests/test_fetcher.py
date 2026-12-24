@@ -467,6 +467,7 @@ def test_13_daily_cap_limits_fetches_leftovers_normalized_priority_order(
     db_session_5b: Session, fetcher_user: User
 ) -> None:
     """13. Daily cap limits fetches, leftovers stay normalized, and priority order is followed."""
+    assert fetcher_user.settings is not None
     fetcher_user.settings.daily_fetch_cap = 2
     db_session_5b.commit()
 

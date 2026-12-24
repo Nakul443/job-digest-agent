@@ -391,3 +391,94 @@ def test_9_deleting_user_deletes_connection_and_raw_emails(
         db_session_2a.scalar(select(RawEmail).where(RawEmail.user_id == user.id))
         is None
     )
+
+
+def test_10_expired_token_with_refresh_token_refreshes_and_saves_encrypted(
+    db_session_2a: Session, test_user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """10. Expired token with refresh token refreshes via mocked Request and saves encrypted."""
+    from google.oauth2.credentials import Credentials
+    from jobagent.auth import load_user_gmail_credentials
+
+    past_expiry = (datetime.datetime.now(datetime.UTC) - datetime.timedelta(hours=1)).replace(
+        tzinfo=None
+    )
+    token_dict = {
+        "token": "old_access_token",
+        "refresh_token": "valid_refresh_token",
+        "token_uri": "https://oauth2.googleapis.com/token",
+        "client_id": "fake_client_id",
+        "client_secret": "fake_client_secret",
+        "expiry": past_expiry.isoformat(),
+    }
+    conn = Connection(
+        id=uuid.uuid4(),
+        user_id=test_user.id,
+        kind="gmail",
+        encrypted_payload=encrypt_payload(json.dumps(token_dict)),
+    )
+    db_session_2a.add(conn)
+    db_session_2a.commit()
+
+    refreshed_called = False
+
+    def fake_refresh(self: Credentials, request: object) -> None:
+        nonlocal refreshed_called
+        refreshed_called = True
+        self.token = "brand_new_access_token"
+        self.expiry = (
+            datetime.datetime.now(datetime.UTC) + datetime.timedelta(hours=1)
+        ).replace(tzinfo=None)
+
+    monkeypatch.setattr(Credentials, "refresh", fake_refresh)
+    monkeypatch.setattr("jobagent.auth.Request", lambda: object())
+
+    creds = load_user_gmail_credentials(db_session_2a, test_user.id)
+    assert refreshed_called is True
+    assert creds is not None
+    assert creds.token == "brand_new_access_token"
+
+    db_session_2a.refresh(conn)
+    assert "brand_new_access_token" not in conn.encrypted_payload
+    saved = json.loads(decrypt_payload(conn.encrypted_payload))
+    assert saved["token"] == "brand_new_access_token"
+
+
+def test_11_refresh_auth_error_sets_needs_reauth(
+    db_session_2a: Session, test_user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """11. A refresh that raises GoogleAuthError sets needs_reauth and returns None."""
+    from google.auth.exceptions import RefreshError
+    from google.oauth2.credentials import Credentials
+    from jobagent.auth import load_user_gmail_credentials
+
+    past_expiry = (datetime.datetime.now(datetime.UTC) - datetime.timedelta(hours=1)).replace(
+        tzinfo=None
+    )
+    token_dict = {
+        "token": "old_access_token",
+        "refresh_token": "revoked_refresh_token",
+        "token_uri": "https://oauth2.googleapis.com/token",
+        "client_id": "fake_client_id",
+        "client_secret": "fake_client_secret",
+        "expiry": past_expiry.isoformat(),
+    }
+    conn = Connection(
+        id=uuid.uuid4(),
+        user_id=test_user.id,
+        kind="gmail",
+        encrypted_payload=encrypt_payload(json.dumps(token_dict)),
+    )
+    db_session_2a.add(conn)
+    db_session_2a.commit()
+
+    def failing_refresh(self: Credentials, request: object) -> None:
+        raise RefreshError("invalid_grant: Token has been expired or revoked.")
+
+    monkeypatch.setattr(Credentials, "refresh", failing_refresh)
+    monkeypatch.setattr("jobagent.auth.Request", lambda: object())
+
+    creds = load_user_gmail_credentials(db_session_2a, test_user.id)
+    assert creds is None
+    db_session_2a.refresh(test_user)
+    assert test_user.needs_reauth is True

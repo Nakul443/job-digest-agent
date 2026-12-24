@@ -18,14 +18,8 @@ from jobagent.parser.runner import process_unparsed_emails
 from jobagent.parser.wellfound import WellfoundParser
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures" / "emails"
-LINKEDIN_FIXTURE_PATH = (
-    FIXTURES_DIR
-    / "linkedin"
-    / "Express Analytics AI_ML Engineer -December Hiring 2026 and 36 other jobs you may be interested in.eml"
-)
-WELLFOUND_FIXTURE_PATH = (
-    FIXTURES_DIR / "wellfound" / "Your application to OmniMarketX was accepted!.eml"
-)
+LINKEDIN_FIXTURE_PATH = FIXTURES_DIR / "linkedin" / "linkedin_alert.scrubbed.eml"
+WELLFOUND_FIXTURE_PATH = FIXTURES_DIR / "wellfound" / "wellfound_alert.scrubbed.eml"
 
 
 def _load_eml_content(path: Path) -> tuple[str, str | None, str | None]:

@@ -13,9 +13,10 @@ A daily job digest agent that reads job-alert emails from Gmail, extracts and de
 2. **Install dependencies:**
    ```bash
    pip install -r requirements.txt
+   pip install -e .
    ```
 
-   Install the Chromium browser for Playwright (used by the Phase 5B Job Detail Fetcher as a fallback for JS-rendered company/ATS pages):
+   Install the Chromium browser for Playwright (used by the Phase 5B Job Detail Fetcher and Phase 6 Prefill Agent):
    ```bash
    playwright install chromium
    ```
@@ -36,7 +37,14 @@ A daily job digest agent that reads job-alert emails from Gmail, extracts and de
    alembic upgrade head
    ```
 
-5. **Run tests:**
+5. **Create your user:**
+   ```bash
+   jobagent create-user --email you@example.com
+   jobagent list-users
+   ```
+   *(Every user-scoped command accepts either `--user-id <USER_UUID>` or `--user-email <USER_EMAIL>`.)*
+
+6. **Run tests:**
    ```bash
    pytest
    ```

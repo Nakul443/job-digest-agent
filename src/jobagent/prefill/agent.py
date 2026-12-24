@@ -313,7 +313,7 @@ def run_prefill_graph(
         facade = (
             facade_factory(adapter)
             if facade_factory
-            else BrowserFacade(adapter=adapter, headless=False)
+            else BrowserFacade(adapter=adapter)
         )
         facade_holder["facade"] = facade
 

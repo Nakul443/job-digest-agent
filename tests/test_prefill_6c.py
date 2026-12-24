@@ -132,11 +132,13 @@ class _FakePlaywright:
         self.stopped = False
         self.browser = _FakeBrowser()
         self.chromium = self
+        self.launch_calls: list[dict[str, Any]] = []
 
     def start(self) -> "_FakePlaywright":
         return self
 
-    def launch(self, headless: bool = False) -> _FakeBrowser:
+    def launch(self, **kwargs: Any) -> _FakeBrowser:
+        self.launch_calls.append(dict(kwargs))
         return self.browser
 
     def stop(self) -> None:
@@ -195,7 +197,7 @@ def test_1_2_3_4_greenhouse_fixture_parsing() -> None:
 def test_5_fill_text_and_select_read_back(fake_playwright: _FakePlaywright) -> None:
     """5. Filling a text field and native select reads value back; mismatch reports failure."""
     adapter = GreenhouseAdapter()
-    facade = BrowserFacade(adapter=adapter, delay_ms=0, headless=False)
+    facade = BrowserFacade(adapter=adapter, delay_ms=0)
 
     fixture_url = (FIXTURES_DIR / "sample_greenhouse.html").resolve().as_uri()
     try:
@@ -271,7 +273,7 @@ def test_6_never_submit_guards_and_static_source_scan() -> None:
 def test_7_facade_exposes_no_raw_playwright_objects(fake_playwright: _FakePlaywright) -> None:
     """7. Facade object exposes no attribute returning a raw page, locator, or browser."""
     adapter = GreenhouseAdapter()
-    facade = BrowserFacade(adapter=adapter, delay_ms=0, headless=False)
+    facade = BrowserFacade(adapter=adapter, delay_ms=0)
     fixture_url = (FIXTURES_DIR / "sample_greenhouse.html").resolve().as_uri()
     try:
         facade.open_form(fixture_url)
@@ -313,7 +315,7 @@ def test_9_href_navigation_and_missing_link_stops(
     no_link_file.write_text("<html><body><h1>Role</h1><p>Details only</p></body></html>", encoding="utf-8")
 
     adapter = GreenhouseAdapter()
-    with BrowserFacade(adapter=adapter, delay_ms=0, headless=False) as facade:
+    with BrowserFacade(adapter=adapter, delay_ms=0) as facade:
         blocker, _ = facade.open_form(posting_file.resolve().as_uri())
         assert blocker == "none"
         assert len(facade.read_fields()) > 0
@@ -327,7 +329,7 @@ def test_10_and_11_fresh_context_and_clean_close_on_error(
 ) -> None:
     """10 & 11. Context is fresh/non-persistent (new_context) and browser closes cleanly on errors."""
     adapter = GreenhouseAdapter()
-    facade = BrowserFacade(adapter=adapter, delay_ms=0, headless=False)
+    facade = BrowserFacade(adapter=adapter, delay_ms=0)
     fixture_url = (FIXTURES_DIR / "sample_greenhouse.html").resolve().as_uri()
 
     with pytest.raises(RuntimeError, match="boom"):
@@ -341,3 +343,19 @@ def test_10_and_11_fresh_context_and_clean_close_on_error(
     assert id(facade) not in _SESSIONS
     assert fake_playwright.browser.closed is True
     assert fake_playwright.stopped is True
+
+
+def test_12_browser_always_launched_visible(fake_playwright: _FakePlaywright) -> None:
+    """BrowserFacade accepts no headless parameter and always launches visible (headless=False)."""
+    import inspect
+
+    sig = inspect.signature(BrowserFacade.__init__)
+    assert "headless" not in sig.parameters
+
+    adapter = GreenhouseAdapter()
+    fixture_url = (FIXTURES_DIR / "sample_greenhouse.html").resolve().as_uri()
+    with BrowserFacade(adapter=adapter, delay_ms=0) as facade:
+        facade.open_form(fixture_url)
+
+    assert len(fake_playwright.launch_calls) == 1
+    assert fake_playwright.launch_calls[0].get("headless") is False

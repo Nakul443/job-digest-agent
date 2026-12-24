@@ -90,11 +90,9 @@ class BrowserFacade:
         self,
         adapter: PlatformAdapter,
         delay_ms: int = FIELD_FILL_DELAY_MS,
-        headless: bool = False,
     ) -> None:
         self._adapter = adapter
         self._delay_ms = delay_ms
-        self._headless = headless
         self._current_url = ""
 
     def _ensure_browser(self) -> dict[str, Any]:
@@ -111,7 +109,7 @@ class BrowserFacade:
 
         pw = sync_playwright().start()
         try:
-            browser = pw.chromium.launch(headless=self._headless)
+            browser = pw.chromium.launch(headless=False)
             context = browser.new_context(accept_downloads=False)
             page = context.new_page()
             page.set_default_timeout(15000)

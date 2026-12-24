@@ -4,10 +4,11 @@ instruction-phase-3-first-digest.md
 instruction-phase-4-intelligence.md
 instruction-phase-5-automation.md
 instruction-phase-6-applying.md
+instruction-fixes-after-phase-6.md
 
 credentials.json
-Express Analytics AI_ML Engineer -December Hiring 2026 and 36 other jobs you may be interested in.eml
-Your application to OmniMarketX was accepted!.eml
+*.eml
+!*.scrubbed.eml
 
 # Python
 __pycache__/
