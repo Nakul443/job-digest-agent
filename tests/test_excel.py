@@ -81,6 +81,7 @@ def test_1_workbook_has_three_tabs_and_exact_column_order() -> None:
         "Sponsorship",
         "Flags",
         "Seen on",
+        "Platform",
         "Other links",
         "Application status",
     ]

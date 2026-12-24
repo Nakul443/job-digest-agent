@@ -313,13 +313,8 @@ def send_daily_digest(
                 s.job.status = "sent"
                 s.job.last_sent_at = now
 
-        # Update run jobs_sent count
+        # Update run jobs_sent count (dispatcher sets final run status)
         run.jobs_sent = len(main_tab_scores)
-
-        # Set run status to completed only if started or running
-        if run.status in ("started", "running"):
-            run.status = "completed"
-        run.ended_at = now
         session.commit()
 
         logger.info("Digest successfully sent to %s for run %s", user.email, run.id)
@@ -328,9 +323,7 @@ def send_daily_digest(
         err_msg = f"Delivery failed after {max_retries} attempts: {last_error}"
         digest.status = "delivery_failed"
         digest.delivery_note = err_msg
-        run.status = "delivery_failed"
         run.error_note = err_msg
-        run.ended_at = now
         session.commit()
 
         logger.error("Digest delivery failed for user %s: %s", user_id, err_msg)

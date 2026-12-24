@@ -83,6 +83,15 @@ class User(Base):
     resume_files: Mapped[list["ResumeFile"]] = relationship(
         "ResumeFile", back_populates="user", cascade="all, delete-orphan"
     )
+    job_details: Mapped[list["JobDetail"]] = relationship(
+        "JobDetail", back_populates="user", cascade="all, delete-orphan"
+    )
+    answers_bank: Mapped[list["AnswersBank"]] = relationship(
+        "AnswersBank", back_populates="user", cascade="all, delete-orphan"
+    )
+    applications: Mapped[list["Application"]] = relationship(
+        "Application", back_populates="user", cascade="all, delete-orphan"
+    )
 
 
 class UserSettings(Base):
@@ -150,6 +159,11 @@ class Run(Base):
     emails_skipped: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     jobs_found: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     jobs_sent: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    stage_results: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    details_fetched: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    details_unavailable: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    details_expired: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
     user: Mapped["User"] = relationship("User", back_populates="runs")
     raw_emails: Mapped[list["RawEmail"]] = relationship(
@@ -264,6 +278,12 @@ class Job(Base):
     )
     filtered_out: Mapped[list["FilteredOut"]] = relationship(
         "FilteredOut", back_populates="job", cascade="all, delete-orphan"
+    )
+    detail: Mapped["JobDetail | None"] = relationship(
+        "JobDetail", back_populates="job", uselist=False, cascade="all, delete-orphan"
+    )
+    application: Mapped["Application | None"] = relationship(
+        "Application", back_populates="job", uselist=False, cascade="all, delete-orphan"
     )
 
 
@@ -680,3 +700,125 @@ class LLMCall(Base):
 
     user: Mapped["User"] = relationship("User", back_populates="llm_calls")
     run: Mapped["Run | None"] = relationship("Run", back_populates="llm_calls")
+
+
+class JobDetail(Base):
+    """Job details table (one row per job)."""
+
+    __tablename__ = "job_details"
+
+    __table_args__ = (Index("ix_job_details_user_id", "user_id"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    job_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("jobs.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+    )
+    detail_status: Mapped[str] = mapped_column(Text, nullable=False)
+    description_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    final_link: Mapped[str | None] = mapped_column(Text, nullable=True)
+    platform: Mapped[str] = mapped_column(Text, nullable=False)
+    source_used: Mapped[str | None] = mapped_column(Text, nullable=True)
+    fetch_method: Mapped[str | None] = mapped_column(Text, nullable=True)
+    http_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    fetched_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    user: Mapped["User"] = relationship("User", back_populates="job_details")
+    job: Mapped["Job"] = relationship("Job", back_populates="detail")
+
+
+class AnswersBank(Base):
+    """User answers bank table for Prefill Agent (Phase 6A)."""
+
+    __tablename__ = "answers_bank"
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "key", name="uq_answers_bank_user_id_key"),
+        Index("ix_answers_bank_user_id", "user_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    key: Mapped[str] = mapped_column(Text, nullable=False)
+    question_patterns: Mapped[list[str]] = mapped_column(
+        JSON, nullable=False, default=list
+    )
+    answer: Mapped[str] = mapped_column(Text, nullable=False)
+    category: Mapped[str] = mapped_column(Text, nullable=False, default="standard")
+    source: Mapped[str] = mapped_column(Text, nullable=False, default="user")
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+    user: Mapped["User"] = relationship("User", back_populates="answers_bank")
+
+
+class Application(Base):
+    """Application tracking table (Phase 6A)."""
+
+    __tablename__ = "applications"
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "job_id", name="uq_applications_user_id_job_id"),
+        Index("ix_applications_user_id", "user_id"),
+        Index("ix_applications_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    job_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("jobs.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    platform: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(Text, nullable=False)
+    summary: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    report_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    screenshot_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    started_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+    user: Mapped["User"] = relationship("User", back_populates="applications")
+    job: Mapped["Job"] = relationship("Job", back_populates="application")

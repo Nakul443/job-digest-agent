@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Apply - Staff Engineer at LeverCo</title></head>
+<body>
+  <h1>Staff Engineer</h1>
+  <form id="application-form" action="/apply" method="post">
+    <div class="application-section">
+      <h4>Submit your application</h4>
+      <ul>
+        <li class="application-question">
+          <div class="application-label">Resume/CV ✱</div>
+          <input id="resume-upload-input" name="resume" type="file" required />
+        </li>
+        <li class="application-question">
+          <div class="application-label">Full name ✱</div>
+          <input id="full-name" name="name" type="text" required />
+        </li>
+        <li class="application-question">
+          <div class="application-label">Email ✱</div>
+          <input id="email-input" name="email" type="email" required />
+        </li>
+        <li class="application-question">
+          <div class="application-label">Phone</div>
+          <input id="phone-input" name="phone" type="tel" />
+        </li>
+        <li class="application-question">
+          <div class="application-label">Current company</div>
+          <input id="org-input" name="org" type="text" />
+        </li>
+        <li class="application-question">
+          <div class="application-label">LinkedIn URL</div>
+          <input id="linkedin-input" name="urls[LinkedIn]" type="url" />
+        </li>
+        <li class="application-question">
+          <div class="application-label">Work location preference</div>
+          <select id="loc-select" name="cards[loc]">
+            <option value="">Select...</option>
+            <option value="remote">Remote</option>
+            <option value="hybrid">Hybrid</option>
+          </select>
+        </li>
+        <li class="application-question">
+          <div class="application-label">Additional information</div>
+          <textarea id="comments" name="comments" maxlength="1000"></textarea>
+        </li>
+      </ul>
+    </div>
+
+    <section class="eeo-section">
+      <h3>Equal Opportunity / Voluntary Self-Identification</h3>
+      <label for="veteran">Veteran Status</label>
+      <select id="veteran" name="eeo[veteran]">
+        <option value="">Select...</option>
+        <option value="yes">Yes</option>
+        <option value="no">No</option>
+      </select>
+    </section>
+
+    <button id="btn-submit" type="submit">Submit application</button>
+  </form>
+</body>
+</html>

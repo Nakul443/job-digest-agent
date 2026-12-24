@@ -17,6 +17,7 @@ class Settings(BaseSettings):
 
     DATABASE_URL: str = ""
     LOG_LEVEL: str = "INFO"
+    LOG_DIR: str = "./logs"
     GOOGLE_CLIENT_SECRETS_FILE: str | None = None
     TOKEN_ENCRYPTION_KEY: str | None = None
     OUTPUT_DIR: str = "./output"

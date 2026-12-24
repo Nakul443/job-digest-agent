@@ -126,7 +126,6 @@ def process_unparsed_emails(session: Session, user_id: uuid.UUID) -> dict[str, i
     run.emails_skipped = (run.emails_skipped or 0) + counts["skipped"]
     run.jobs_found = (run.jobs_found or 0) + counts["jobs_found"]
     run.current_step = "parser_finished"
-    run.status = "completed"
     session.commit()
 
     logger.info(

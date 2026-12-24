@@ -204,7 +204,6 @@ def process_unnormalized_jobs(session: Session, user_id: uuid.UUID) -> dict[str,
 
     counts["unique_jobs_out"] = len(created_job_ids)
     run.current_step = "normalizer_finished"
-    run.status = "completed"
     session.commit()
 
     logger.info(

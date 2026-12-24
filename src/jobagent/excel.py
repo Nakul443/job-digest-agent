@@ -23,11 +23,19 @@ import openpyxl
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from jobagent.config import get_settings
-from jobagent.db.models import Digest, FilteredOut, RawEmail, Run, Score, User
+from jobagent.db.models import (
+    Digest,
+    FilteredOut,
+    JobDetail,
+    RawEmail,
+    Run,
+    Score,
+    User,
+)
 from jobagent.runs import get_or_create_today_run
 
 # Named styling constants
@@ -133,6 +141,7 @@ class JobRowData:
     sponsorship: str | None = None
     flags: list[str] = field(default_factory=list)
     seen_on: list[str] = field(default_factory=list)
+    platform: str = "unknown"
     other_links: str | None = None
 
 
@@ -180,6 +189,7 @@ def build_digest_workbook(
         "Sponsorship",
         "Flags",
         "Seen on",
+        "Platform",
         "Other links",
         "Application status",
     ]
@@ -223,6 +233,7 @@ def build_digest_workbook(
             sanitize_text(sponsorship_val),
             sanitize_text(flags_str),
             sanitize_text(seen_str),
+            sanitize_text(j.platform or "unknown"),
             sanitize_text(j.other_links),
             "",  # Application status
         ]
@@ -250,7 +261,7 @@ def build_digest_workbook(
         for c in range(1, len(job_headers) + 1):
             ws_jobs.cell(row=row_idx, column=c).border = THIN_BORDER
 
-    # Add Dropdown Validation for Application status (column 15: O)
+    # Add Dropdown Validation for Application status (column 16: P)
     dv = DataValidation(
         type="list",
         formula1='"applied,interview,rejected"',
@@ -258,9 +269,9 @@ def build_digest_workbook(
     )
     ws_jobs.add_data_validation(dv)
     if len(display_jobs) > 0:
-        dv.add(f"O2:O{len(display_jobs) + 1}")
+        dv.add(f"P2:P{len(display_jobs) + 1}")
     else:
-        dv.add("O2:O10")
+        dv.add("P2:P10")
 
     # Set filter range on jobs sheet
     max_job_row = max(len(display_jobs) + 1, 1)
@@ -436,10 +447,14 @@ def build_daily_digest(
     limited_info_count = 0
 
     for s in scores:
+        job = s.job
+        # Expired jobs never appear in the main tab
+        if job and job.status == "expired":
+            continue
+
         if top_score is None or s.score > top_score:
             top_score = s.score
 
-        job = s.job
         sources_list = []
         if job and job.sources:
             for src in job.sources:
@@ -452,6 +467,13 @@ def build_daily_digest(
                 )
 
         apply_link, other_links = pick_best_and_other_links(sources_list)
+        platform_val = "unknown"
+        if job and job.detail:
+            if job.detail.final_link:
+                apply_link = job.detail.final_link
+            if job.detail.platform:
+                platform_val = job.detail.platform
+
         seen_sources = [src["source"] for src in sources_list if src.get("source")]
 
         flags_list = list(s.flags) if s.flags else []
@@ -473,6 +495,7 @@ def build_daily_digest(
                 sponsorship=s.sponsorship,
                 flags=flags_list,
                 seen_on=seen_sources,
+                platform=platform_val,
                 other_links=other_links,
             )
         )
@@ -545,6 +568,20 @@ def build_daily_digest(
         ", ".join(sorted(providers_used)) if providers_used else "rules only"
     )
 
+    details_fetched_val = run.details_fetched or 0
+    details_unavailable_val = run.details_unavailable or 0
+    details_expired_val = run.details_expired or 0
+    skipped_prefilter_count = (
+        session.scalar(
+            select(func.count(JobDetail.id)).where(
+                JobDetail.user_id == user_id,
+                JobDetail.detail_status == "skipped_prefilter",
+                func.date(JobDetail.fetched_at) == run.run_date,
+            )
+        )
+        or 0
+    )
+
     summary_data = {
         "Run Date": str(run.run_date),
         "User Email": user.email,
@@ -556,6 +593,10 @@ def build_daily_digest(
         "Emails Skipped": run.emails_skipped,
         "Failed / Partial Emails": f"{failed_emails} failed, {partial_emails} partial",
         "Jobs Found": run.jobs_found,
+        "Details Fetched": details_fetched_val,
+        "Details Unavailable": details_unavailable_val,
+        "Details Expired": details_expired_val,
+        "Details Skipped by Pre-filter": skipped_prefilter_count,
         "Jobs Scored": total_scored_count,
         "Jobs Below Floor": below_floor_count,
         "Jobs Filtered by Rule": str(rules_tally) if rules_tally else "0",

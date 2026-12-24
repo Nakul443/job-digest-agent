@@ -105,8 +105,16 @@ def _build_matching_text(job: Job) -> tuple[str, bool]:
 
     extra_strings = _extract_all_text_from_extras(job.extras) if job.extras else []
     has_extras = bool(extra_strings and any(s.strip() for s in extra_strings))
-
     parts.extend(extra_strings)
+
+    if (
+        job.detail
+        and job.detail.description_text
+        and job.detail.description_text.strip()
+    ):
+        parts.append(job.detail.description_text.strip())
+        has_extras = True
+
     return " ".join(parts), has_extras
 
 
@@ -203,8 +211,13 @@ def evaluate_job(
     if has_incomplete_source:
         flags.append("incomplete_data")
 
-    # Limited info check
-    is_limited_info = not has_extras
+    # Limited info check: false whenever a description exists
+    has_desc = bool(
+        job.detail
+        and job.detail.description_text
+        and job.detail.description_text.strip()
+    )
+    is_limited_info = not (has_extras or has_desc)
     if is_limited_info:
         flags.append("limited_info")
 
@@ -465,7 +478,7 @@ def process_unscored_jobs(
             select(Job)
             .where(
                 Job.user_id == user_id,
-                Job.status.in_(["normalized", "scored", "filtered"]),
+                Job.status.in_(["detailed", "scored", "filtered"]),
                 Job.created_at >= cutoff,
             )
             .order_by(Job.created_at.asc())
@@ -499,7 +512,7 @@ def process_unscored_jobs(
             select(Job)
             .where(
                 Job.user_id == user_id,
-                Job.status.in_(["normalized", "scored", "filtered"]),
+                Job.status.in_(["detailed", "scored", "filtered"]),
                 Job.created_at >= cutoff,
             )
             .order_by(Job.created_at.asc())
@@ -787,7 +800,6 @@ def process_unscored_jobs(
         session.commit()
 
     run.current_step = "scorer_finished"
-    run.status = "completed"
     session.commit()
 
     logger.info(

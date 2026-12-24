@@ -22,6 +22,19 @@ from jobagent.llm.keys import load_gemini_api_key
 from jobagent.llm.providers.base import BaseLLMProvider, ProviderHealth
 from jobagent.llm.providers.gemini_provider import GeminiProvider
 from jobagent.llm.providers.ollama_provider import OllamaProvider
+from jobagent.llm.tasks.draft_answer import (
+    DraftAnswerInput,
+    DraftAnswerOutput,
+    build_draft_answer_prompt,
+    check_draft_answer_content,
+)
+from jobagent.llm.tasks.map_fields import (
+    MapFieldsInput,
+    MapFieldsOutput,
+    MapFieldsValidatedResult,
+    build_map_fields_prompt,
+    check_map_fields_content,
+)
 from jobagent.llm.tasks.parse_resume import (
     ParseResumeInput,
     ParseResumeOutput,
@@ -328,6 +341,24 @@ def run_task(
 
         def validate_fn(raw_out: Any) -> Any:
             return check_parse_resume_content(raw_out, input_data)
+
+    elif task == "map_fields":
+        if not isinstance(input_data, MapFieldsInput):
+            raise ValueError("Expected MapFieldsInput for map_fields task")
+        prompt = build_map_fields_prompt(input_data)
+        output_schema = MapFieldsOutput
+
+        def validate_fn(raw_out: Any) -> Any:
+            return check_map_fields_content(raw_out, input_data)
+
+    elif task == "draft_answer":
+        if not isinstance(input_data, DraftAnswerInput):
+            raise ValueError("Expected DraftAnswerInput for draft_answer task")
+        prompt = build_draft_answer_prompt(input_data)
+        output_schema = DraftAnswerOutput
+
+        def validate_fn(raw_out: Any) -> Any:
+            return check_draft_answer_content(raw_out, input_data)
 
     else:
         raise ValueError(f"Unknown task: '{task}'")

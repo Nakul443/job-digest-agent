@@ -60,6 +60,7 @@ htmlcov/
 # Phase 3 and Phase 4 generated output and data
 output/
 data/
+logs/
 profile.json
 profile_draft.json
 *.xlsx

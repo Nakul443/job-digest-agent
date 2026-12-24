@@ -234,7 +234,8 @@ def test_5_success_state_updates(
     assert digest.sent_at is not None
     assert job.status == "sent"
     assert job.last_sent_at is not None
-    assert run.status == "completed"
+    assert run.status == "running"
+    assert run.jobs_sent == 1
 
 
 # --- 6. Failure after retries marks delivery_failed and sends nothing else ---
@@ -275,7 +276,7 @@ def test_6_failure_after_retries_marks_delivery_failed(
     db_session_3d.refresh(digest)
     db_session_3d.refresh(run)
     assert digest.status == "delivery_failed"
-    assert run.status == "delivery_failed"
+    assert run.status == "running"
     assert "Simulated SMTP connection failure" in (digest.delivery_note or "")
 
 

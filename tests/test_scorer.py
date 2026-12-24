@@ -343,7 +343,7 @@ def test_12_score_below_floor_filtered(
     job_low = Job(
         id=uuid.uuid4(),
         user_id=scorer_user.id,
-        status="normalized",
+        status="detailed",
         title="DevOps Specialist",
         location="Bengaluru",
         extras={"snippet": "Occasional scripts in Python"},
@@ -386,7 +386,7 @@ def test_13_scoring_twice_is_idempotent(
     job = Job(
         id=uuid.uuid4(),
         user_id=scorer_user.id,
-        status="normalized",
+        status="detailed",
         title="Python Developer",
         location="Bengaluru",
         extras={"snippet": "FastAPI and PostgreSQL"},
@@ -400,8 +400,8 @@ def test_13_scoring_twice_is_idempotent(
     )
     assert stats1["scored"] == 1
 
-    # Simulate re-running where job status is normalized or rescore is triggered
-    job.status = "normalized"
+    # Simulate re-running where job status is detailed or rescore is triggered
+    job.status = "detailed"
     db_session_3b.commit()
 
     stats2 = process_unscored_jobs(
@@ -519,7 +519,7 @@ def test_4c_1_blended_score_calculation(
     job = Job(
         id=uuid.uuid4(),
         user_id=scorer_user.id,
-        status="normalized",
+        status="detailed",
         title="Backend Engineer",
         location="Bengaluru",
         extras={"snippet": "Python, FastAPI web development with async APIs"},
@@ -571,7 +571,7 @@ def test_4c_2_matched_skills_verification(
     job = Job(
         id=uuid.uuid4(),
         user_id=scorer_user.id,
-        status="normalized",
+        status="detailed",
         title="Backend Engineer",
         location="Bengaluru",
         extras={"snippet": "We need a Python developer familiar with Docker."},
@@ -608,7 +608,7 @@ def test_4c_3_sponsorship_evidence_check(
     job_no_evidence = Job(
         id=uuid.uuid4(),
         user_id=scorer_user.id,
-        status="normalized",
+        status="detailed",
         title="Backend Engineer",
         location="London",
         extras={"snippet": "Python role in London UK."},
@@ -617,7 +617,7 @@ def test_4c_3_sponsorship_evidence_check(
     job_with_evidence = Job(
         id=uuid.uuid4(),
         user_id=scorer_user.id,
-        status="normalized",
+        status="detailed",
         title="Backend Engineer",
         location="London",
         extras={"snippet": "Python role in London UK. Visa sponsorship available."},
@@ -671,7 +671,7 @@ def test_4c_4_invalid_output_fallback_to_rules(
     job = Job(
         id=uuid.uuid4(),
         user_id=scorer_user.id,
-        status="normalized",
+        status="detailed",
         title="Backend Engineer",
         location="Bengaluru",
         extras={"snippet": "Python, FastAPI developer with 2 years experience."},
@@ -709,7 +709,7 @@ def test_4c_5_provider_unreachable_at_start_stops_step(
     job = Job(
         id=uuid.uuid4(),
         user_id=scorer_user.id,
-        status="normalized",
+        status="detailed",
         title="Backend Engineer",
         location="Bengaluru",
         extras={"snippet": "Python role"},
@@ -724,7 +724,7 @@ def test_4c_5_provider_unreachable_at_start_stops_step(
 
     assert stats["stopped_reason"] == "llm_unreachable"
     db_session_3b.refresh(job)
-    assert job.status == "normalized"
+    assert job.status == "detailed"
 
     # Assert no Score or FilteredOut rows created
     scores_count = db_session_3b.scalar(
@@ -742,7 +742,7 @@ def test_4c_6_three_consecutive_failures_stop_stage(
         j = Job(
             id=uuid.uuid4(),
             user_id=scorer_user.id,
-            status="normalized",
+            status="detailed",
             title="Backend Engineer",
             location="Bengaluru",
             extras={"snippet": f"Python job {i}"},
@@ -774,10 +774,10 @@ def test_4c_6_three_consecutive_failures_stop_stage(
         db_session_3b.refresh(j)
         assert j.status in ("scored", "filtered")
 
-    # Jobs 4 and 5 were NOT evaluated and stay normalized
+    # Jobs 4 and 5 were NOT evaluated and stay detailed
     for j in jobs[3:]:
         db_session_3b.refresh(j)
-        assert j.status == "normalized"
+        assert j.status == "detailed"
 
 
 def test_4c_7_daily_cap_and_highest_rule_first(
@@ -792,7 +792,7 @@ def test_4c_7_daily_cap_and_highest_rule_first(
     job_a = Job(
         id=uuid.uuid4(),
         user_id=scorer_user.id,
-        status="normalized",
+        status="detailed",
         title="Backend Engineer",
         location="Bengaluru",
         extras={"snippet": "Python, FastAPI, PostgreSQL"},
@@ -801,7 +801,7 @@ def test_4c_7_daily_cap_and_highest_rule_first(
     job_b = Job(
         id=uuid.uuid4(),
         user_id=scorer_user.id,
-        status="normalized",
+        status="detailed",
         title="Backend Engineer",
         location="Bengaluru",
         extras={"snippet": "Python"},
@@ -810,7 +810,7 @@ def test_4c_7_daily_cap_and_highest_rule_first(
     job_c = Job(
         id=uuid.uuid4(),
         user_id=scorer_user.id,
-        status="normalized",
+        status="detailed",
         title="Software Engineer",
         location="Bengaluru",
         extras={"snippet": "General developer"},
@@ -833,10 +833,10 @@ def test_4c_7_daily_cap_and_highest_rule_first(
 
     assert score_a is not None
     assert score_b is not None
-    # Job C must NOT be scored, and stays normalized (never silently rule-scored!)
+    # Job C must NOT be scored, and stays detailed (never silently rule-scored!)
     assert score_c is None
     db_session_3b.refresh(job_c)
-    assert job_c.status == "normalized"
+    assert job_c.status == "detailed"
 
 
 def test_4c_8_rule_rejected_jobs_never_reach_llm(
@@ -847,7 +847,7 @@ def test_4c_8_rule_rejected_jobs_never_reach_llm(
     job_excluded = Job(
         id=uuid.uuid4(),
         user_id=scorer_user.id,
-        status="normalized",
+        status="detailed",
         title="Sales Director",
         location="Bengaluru",
         extras={"snippet": "Python is nice to have"},
@@ -874,7 +874,7 @@ def test_4c_9_limited_info_cap_and_floor_apply_after_blending(
     job_limited = Job(
         id=uuid.uuid4(),
         user_id=scorer_user.id,
-        status="normalized",
+        status="detailed",
         title="Backend Engineer",
         location="Bengaluru",
         extras=None,
@@ -883,7 +883,7 @@ def test_4c_9_limited_info_cap_and_floor_apply_after_blending(
     job_low = Job(
         id=uuid.uuid4(),
         user_id=scorer_user.id,
-        status="normalized",
+        status="detailed",
         title="Software Engineer",
         location="Bengaluru",
         extras={"snippet": "Some unrelated description"},
@@ -1024,7 +1024,7 @@ def test_4c_11_rule_score_preserved_next_to_score(
     job = Job(
         id=uuid.uuid4(),
         user_id=scorer_user.id,
-        status="normalized",
+        status="detailed",
         title="Backend Engineer",
         location="Bengaluru",
         extras={"snippet": "Python, FastAPI"},
@@ -1061,7 +1061,7 @@ def test_4c_12_scoring_twice_same_version_does_not_duplicate_or_call_llm(
     job = Job(
         id=uuid.uuid4(),
         user_id=scorer_user.id,
-        status="normalized",
+        status="detailed",
         title="Backend Engineer",
         location="Bengaluru",
         extras={"snippet": "Python, FastAPI"},
@@ -1115,7 +1115,7 @@ def test_4c_13_excel_and_email_changes_appear_correctly(
     job = Job(
         id=uuid.uuid4(),
         user_id=scorer_user.id,
-        status="normalized",
+        status="detailed",
         title="Backend Engineer",
         location="Bengaluru",
         extras={"snippet": "Python role"},
@@ -1173,7 +1173,7 @@ def test_4c_14_adversarial_job_text_safely_handled(
     job = Job(
         id=uuid.uuid4(),
         user_id=scorer_user.id,
-        status="normalized",
+        status="detailed",
         title="Backend Engineer",
         location="Bengaluru",
         extras={"snippet": adversarial_snippet},

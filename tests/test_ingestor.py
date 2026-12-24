@@ -262,7 +262,7 @@ def test_4_expired_or_invalid_token_sets_needs_reauth(
 
     run = db_session_2a.scalar(select(Run).where(Run.user_id == test_user.id))
     assert run is not None
-    assert run.status == "failed"
+    assert run.status == "running"
     assert run.current_step == "auth_failed"
     assert "token expired or revoked" in (run.error_note or "")
 
@@ -281,7 +281,8 @@ def test_5_zero_new_emails_ends_normally(
 
     run = db_session_2a.scalar(select(Run).where(Run.user_id == test_user.id))
     assert run is not None
-    assert run.status == "completed"
+    assert run.status == "running"
+    assert run.current_step == "ingest_finished"
     assert run.emails_read == 0
 
 
@@ -313,7 +314,7 @@ def test_6_network_error_retries_and_fails_run(
 
     run = db_session_2a.scalar(select(Run).where(Run.user_id == test_user.id))
     assert run is not None
-    assert run.status == "failed"
+    assert run.status == "running"
     assert run.current_step == "network_error"
 
 

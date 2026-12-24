@@ -15,8 +15,11 @@
 
 import argparse
 import getpass
+import re
 import sys
 import uuid
+
+from sqlalchemy import select
 
 from jobagent.auth import run_oauth_flow, save_user_gmail_credentials
 from jobagent.db.models import User
@@ -578,21 +581,603 @@ def handle_onboard(
             parsed_result=result.data,
             draft_path=draft_file,
         )
-        print(f"Step 5: Profile draft written successfully to {draft_file}")
-        dropped = draft.get("dropped_by_verification", [])
-        if dropped:
-            print(
-                f"  - Verification audit: {len(dropped)} items dropped (unverified against resume text):"
-            )
-            for item in dropped:
-                print(f"    * [{item.get('type')}]: {item.get('value')}")
-            print("    (You can re-add these by editing the draft file if needed.)")
-
-        print(
-            "\nNext step: Open and review 'profile_draft.json', make any corrections, and confirm:"
-        )
+        print(f"Profile draft written successfully to {draft_file}.")
+        print("Please review and edit the draft as needed, then confirm with:")
         print(
             f"  python -m jobagent.cli confirm-profile --user-id {user.id} --file {draft_file}"
+        )
+
+
+def handle_dispatch(args: argparse.Namespace) -> None:
+    """Handle running the automated pipeline dispatcher."""
+    from jobagent.dispatcher import dispatch_all_active_users
+    from jobagent.logging_config import configure_logging
+
+    configure_logging()
+    user_email = getattr(args, "user_email", None)
+    results = dispatch_all_active_users(user_email=user_email)
+    if not results:
+        print("No active users found or due for dispatch.")
+
+
+def handle_set_run_time(args: argparse.Namespace) -> None:
+    """Handle setting or clearing user's daily run time."""
+    from jobagent.db.models import User
+
+    email = args.email.strip()
+    with get_db_session() as session:
+        user = session.scalar(select(User).where(User.email == email))
+        if not user:
+            print(f"Error: User with email '{email}' not found.", file=sys.stderr)
+            sys.exit(1)
+
+        if getattr(args, "clear", False):
+            user.run_time = None
+            session.commit()
+            print(
+                f"Cleared daily run time for user {email}. User is now due at any time."
+            )
+            return
+
+        run_time_val = getattr(args, "time", None)
+        if not run_time_val or not re.match(
+            r"^([01]\d|2[0-3]):[0-5]\d$", run_time_val.strip()
+        ):
+            print(
+                "Error: Run time must be in 24-hour format HH:MM (00:00 to 23:59), or use --clear.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+
+        user.run_time = run_time_val.strip()
+        session.commit()
+        print(
+            f"Updated daily run time for user {email} to {user.run_time} (local machine time)."
+        )
+
+
+def handle_activate_user(args: argparse.Namespace) -> None:
+    """Handle activating a user after running onboarding readiness check."""
+    from jobagent.db.models import User
+    from jobagent.resume import check_onboarding_readiness
+
+    email = args.email.strip()
+    with get_db_session() as session:
+        user = session.scalar(select(User).where(User.email == email))
+        if not user:
+            print(f"Error: User with email '{email}' not found.", file=sys.stderr)
+            sys.exit(1)
+
+        readiness = check_onboarding_readiness(session, user.id)
+        if not readiness["ready"]:
+            print(
+                f"Cannot activate user {email}. The following readiness checks failed:"
+            )
+            if not readiness["current_profile"]:
+                print(
+                    "  [X] Confirmed Profile: missing (run 'profile' or 'onboard' and confirm)"
+                )
+            if not readiness["has_target_terms"]:
+                print("  [X] Target Title Terms: 0 terms found in profile")
+            if not readiness["gmail_connected"]:
+                print("  [X] Gmail Account: not connected (run 'auth' to connect)")
+            if not readiness["llm_healthy"]:
+                print(
+                    f"  [X] LLM Health Check: failed ({readiness.get('llm_message', 'unreachable')})"
+                )
+            if not readiness["has_recipient_email"]:
+                print("  [X] Recipient Email: missing")
+            sys.exit(1)
+
+        user.status = "active"
+        session.commit()
+        print(
+            f"Success: User {email} is now ACTIVE and will be included in daily dispatch runs."
+        )
+
+
+def handle_deactivate_user(args: argparse.Namespace) -> None:
+    """Handle deactivating a user."""
+    from jobagent.db.models import User
+
+    email = args.email.strip()
+    with get_db_session() as session:
+        user = session.scalar(select(User).where(User.email == email))
+        if not user:
+            print(f"Error: User with email '{email}' not found.", file=sys.stderr)
+            sys.exit(1)
+
+        user.status = "inactive"
+        session.commit()
+        print(f"User {email} is now INACTIVE. Dispatch runs will skip this user.")
+
+
+def handle_history(args: argparse.Namespace) -> None:
+    """Handle printing run history and needs_reauth state for a user."""
+    from jobagent.db.models import Run, User
+
+    email = args.email.strip()
+    days = getattr(args, "days", 7) or 7
+
+    with get_db_session() as session:
+        user = session.scalar(select(User).where(User.email == email))
+        if not user:
+            print(f"Error: User with email '{email}' not found.", file=sys.stderr)
+            sys.exit(1)
+
+        print(f"=== Run History for {user.email} (Status: {user.status}) ===")
+        reauth_display = "YES - ATTENTION REQUIRED" if user.needs_reauth else "No"
+        print(f"Needs Re-auth: {reauth_display}")
+        print(f"Configured Run Time: {user.run_time or 'None (any time)'}\n")
+
+        runs = session.scalars(
+            select(Run)
+            .where(Run.user_id == user.id)
+            .order_by(Run.run_date.desc(), Run.started_at.desc())
+            .limit(days)
+        ).all()
+
+        if not runs:
+            print(f"No runs recorded for user {user.email}.")
+            return
+
+        header = f"{'Date':<12} | {'Status':<16} | {'Attempts':<8} | {'Last Step':<18} | {'Read':<5} | {'Found':<5} | {'Sent':<5} | {'Note'}"
+        print(header)
+        print("-" * len(header))
+        for r in runs:
+            note = r.error_note or ""
+            if "re-auth" in note.lower() or "auth" in (r.current_step or "").lower():
+                note = f"[NEEDS RE-AUTH] {note}"
+            print(
+                f"{r.run_date!s:<12} | {r.status:<16} | {r.attempts:<8} | {r.current_step or ''!s:<18} | {r.emails_read:<5} | {r.jobs_found:<5} | {r.jobs_sent:<5} | {note}"
+            )
+
+
+def handle_fetch(args: argparse.Namespace) -> None:
+    """Handle running Job Detail Fetcher for a user."""
+    from jobagent.fetcher.runner import process_unfetched_jobs
+
+    user_id = uuid.UUID(args.user_id)
+    with get_db_session() as session:
+        user = session.get(User, user_id)
+        if not user:
+            print(f"Error: User {user_id} not found in database.", file=sys.stderr)
+            sys.exit(1)
+
+        print(f"Fetching job details for user {user.email} ({user.id})...")
+        try:
+            stats = process_unfetched_jobs(session, user.id)
+            print("Job detail fetching complete:")
+            print(f"  - Candidates found: {stats['candidate_jobs']}")
+            print(f"  - Skipped by pre-filter: {stats['skipped_prefilter']}")
+            print(f"  - Details fetched: {stats['fetched']}")
+            print(f"  - Details unavailable: {stats['unavailable']}")
+            print(f"  - Details expired: {stats['expired']}")
+            print(f"  - Leftovers (cap reached): {stats['leftovers']}")
+        except Exception as e:
+            print(f"Fetching failed: {e}", file=sys.stderr)
+            sys.exit(1)
+
+
+def _get_user_by_email_or_exit(session, email: str) -> User:
+    """Resolve User by email or exit with error."""
+    user = session.scalar(select(User).where(User.email == email.strip()))
+    if not user:
+        print(f"Error: User '{email}' not found in database.", file=sys.stderr)
+        sys.exit(1)
+    return user
+
+
+def handle_answers_init(args: argparse.Namespace) -> None:
+    """Interactive starter-set walkthrough for answers bank (Phase 6A)."""
+    from jobagent.prefill.answers import run_answers_init
+
+    with get_db_session() as session:
+        user = _get_user_by_email_or_exit(session, args.user_email)
+        stats = run_answers_init(session, user.id)
+        print(
+            f"Answers init complete: {stats['saved']} saved, "
+            f"{stats['kept']} kept, {stats['skipped']} skipped."
+        )
+
+
+def handle_answers_set(args: argparse.Namespace) -> None:
+    """Add or update an answers bank entry (Phase 6A)."""
+    from jobagent.prefill.answers import get_country_warning_message, upsert_answer
+    from jobagent.prefill.sensitive import find_country_dependent_terms
+
+    patterns = [p.strip() for p in args.patterns.split(",") if p.strip()]
+    matched_terms = find_country_dependent_terms(patterns)
+    if matched_terms and not args.yes:
+        print(get_country_warning_message(matched_terms))
+        confirm = input("Do you still want to save this answer? [y/N]: ").strip().lower()
+        if confirm not in ("y", "yes"):
+            print("Cancelled.")
+            return
+
+    with get_db_session() as session:
+        user = _get_user_by_email_or_exit(session, args.user_email)
+        try:
+            entry = upsert_answer(
+                session=session,
+                user_id=user.id,
+                key=args.key,
+                question_patterns=patterns,
+                answer=args.answer,
+                category=args.category,
+                source="user",
+            )
+            print(f"Saved answer '{entry.key}' (category={entry.category}).")
+        except ValueError as e:
+            print(f"Error: {e}", file=sys.stderr)
+            sys.exit(1)
+
+
+def handle_answers_list(args: argparse.Namespace) -> None:
+    """List all stored answers grouped by category (Phase 6A)."""
+    from jobagent.prefill.answers import list_answers
+
+    with get_db_session() as session:
+        user = _get_user_by_email_or_exit(session, args.user_email)
+        grouped = list_answers(session, user.id)
+        for cat in ("standard", "sensitive"):
+            rows = grouped.get(cat, [])
+            print(f"\n[{cat.upper()}] ({len(rows)})")
+            if not rows:
+                print("  (none)")
+                continue
+            for r in rows:
+                pats = ", ".join(r.question_patterns or [])
+                print(f"  - {r.key}: {r.answer}  (patterns: {pats}) [{r.source}]")
+
+
+def handle_answers_delete(args: argparse.Namespace) -> None:
+    """Delete an entry from the answers bank (Phase 6A)."""
+    from jobagent.prefill.answers import delete_answer
+
+    with get_db_session() as session:
+        user = _get_user_by_email_or_exit(session, args.user_email)
+        deleted = delete_answer(session, user.id, args.key)
+        if deleted:
+            print(f"Deleted answer '{args.key}'.")
+        else:
+            print(f"Answer '{args.key}' not found.", file=sys.stderr)
+            sys.exit(1)
+
+
+def handle_list_jobs(args: argparse.Namespace) -> None:
+    """List recent scored jobs with id, title, company, score, platform, and application status."""
+    from jobagent.prefill.tracking import list_recent_jobs
+
+    with get_db_session() as session:
+        user = _get_user_by_email_or_exit(session, args.user_email)
+        items = list_recent_jobs(
+            session, user.id, limit=args.limit, platform=args.platform
+        )
+        if not items:
+            print("No matching jobs found.")
+            return
+        print(
+            f"{'JOB ID':<38} {'SCORE':<6} {'PLATFORM':<16} {'APP STATUS':<16} {'COMPANY'} - {'TITLE'}"
+        )
+        print("-" * 110)
+        for item in items:
+            score_str = str(item.score) if item.score is not None else "-"
+            print(
+                f"{str(item.job_id):<38} {score_str:<6} {item.platform:<16} "
+                f"{item.application_status:<16} {item.company} - {item.title}"
+            )
+
+
+def handle_mark(args: argparse.Namespace) -> None:
+    """Set application status (applied, interview, rejected) by job id."""
+    from jobagent.prefill.tracking import mark_application
+
+    try:
+        job_id = uuid.UUID(args.job_id)
+    except ValueError:
+        print(f"Error: Invalid job UUID '{args.job_id}'.", file=sys.stderr)
+        sys.exit(1)
+
+    with get_db_session() as session:
+        user = _get_user_by_email_or_exit(session, args.user_email)
+        try:
+            app = mark_application(
+                session=session,
+                user_id=user.id,
+                job_id=job_id,
+                status=args.status,
+                notes=args.note,
+            )
+            print(f"Marked job {app.job_id} as '{app.status}'.")
+        except ValueError as e:
+            print(f"Error: {e}", file=sys.stderr)
+            sys.exit(1)
+
+
+def handle_cheat_sheet(args: argparse.Namespace) -> None:
+    """Generate a self-contained HTML cheat sheet for a job and open it in the browser."""
+    from jobagent.db.models import Job
+    from jobagent.prefill.cheat_sheet import generate_cheat_sheet
+    from jobagent.prefill.tracking import lookup_job_by_link
+
+    if not args.job_id and not args.link:
+        print("Error: Provide either --job-id or --link.", file=sys.stderr)
+        sys.exit(1)
+
+    with get_db_session() as session:
+        user = _get_user_by_email_or_exit(session, args.user_email)
+        job = None
+        apply_link = args.link
+
+        if args.job_id:
+            try:
+                jid = uuid.UUID(args.job_id)
+            except ValueError:
+                print(f"Error: Invalid job UUID '{args.job_id}'.", file=sys.stderr)
+                sys.exit(1)
+            job = session.scalar(
+                select(Job).where(Job.id == jid, Job.user_id == user.id)
+            )
+            if not job:
+                print(f"Error: Job {jid} not found for user {user.email}.", file=sys.stderr)
+                sys.exit(1)
+        elif args.link:
+            job = lookup_job_by_link(session, user.id, args.link)
+            if not job:
+                print(f"No job in the database matched link: {args.link}")
+                if not args.no_track:
+                    confirm = (
+                        input("Continue generating cheat sheet without tracking? [y/N]: ")
+                        .strip()
+                        .lower()
+                    )
+                    if confirm not in ("y", "yes"):
+                        print("Cancelled.")
+                        return
+
+        out_path = generate_cheat_sheet(
+            session=session,
+            user_id=user.id,
+            job=job,
+            apply_link=apply_link,
+            open_browser=not args.no_open,
+        )
+        print(f"Cheat sheet saved to: {out_path}")
+
+
+def handle_prefill_llm_demo(args: argparse.Namespace) -> None:
+    """Developer command: run map_fields and draft_answer on made-up sample data using user's LLM provider."""
+    from jobagent.llm.interface import run_task
+    from jobagent.llm.tasks.draft_answer import DraftAnswerInput
+    from jobagent.llm.tasks.map_fields import (
+        CandidateKeyInput,
+        MapFieldItemInput,
+        MapFieldsInput,
+    )
+
+    with get_db_session() as session:
+        user = _get_user_by_email_or_exit(session, args.user_email)
+
+        sample_map_input = MapFieldsInput(
+            fields=[
+                MapFieldItemInput(
+                    field_id="f1",
+                    label="Personal Website / Blog",
+                    field_type="url",
+                    required=False,
+                ),
+                MapFieldItemInput(
+                    field_id="f2",
+                    label="How soon can you join?",
+                    field_type="text",
+                    required=True,
+                ),
+                MapFieldItemInput(
+                    field_id="f3",
+                    label="Favorite programming language",
+                    field_type="text",
+                    required=False,
+                ),
+            ],
+            candidates=[
+                CandidateKeyInput(
+                    key="portfolio_url",
+                    patterns=["portfolio", "website", "personal website"],
+                ),
+                CandidateKeyInput(
+                    key="notice_period",
+                    patterns=["notice period", "availability", "earliest start date"],
+                ),
+                CandidateKeyInput(
+                    key="linkedin_url",
+                    patterns=["linkedin", "linkedin url"],
+                ),
+            ],
+        )
+
+        print("Running map_fields on made-up sample fields...")
+        map_res = run_task("map_fields", sample_map_input, user, session)
+        print(f"Provider: {map_res.provider} ({map_res.model}), latency: {map_res.latency_ms}ms")
+        print(f"  Accepted (high confidence): {map_res.data.accepted}")
+        print(f"  Low confidence / unmapped:  {map_res.data.low_confidence}")
+
+        sample_draft_input = DraftAnswerInput(
+            question_label="Why are you interested in joining Acme Labs as a Backend Engineer?",
+            max_length=500,
+            skills=["Python", "PostgreSQL", "FastAPI", "Docker"],
+            experience_entries=[
+                {
+                    "company": "Northwind Tech",
+                    "role": "Backend Engineer",
+                    "dates": "2022-2025",
+                    "summary": "Built high-throughput Python APIs and PostgreSQL data pipelines.",
+                }
+            ],
+            education=[{"degree": "B.S. Computer Science", "institution": "State University"}],
+            projects=[{"name": "Job Digest Agent", "summary": "Automated job ingestion and scoring pipeline."}],
+            job_title="Backend Engineer",
+            job_company="Acme Labs",
+            job_description="Looking for a Python backend engineer experienced with PostgreSQL and APIs.",
+        )
+
+        print("\nRunning draft_answer on made-up sample question...")
+        draft_res = run_task("draft_answer", sample_draft_input, user, session)
+        print(f"Provider: {draft_res.provider} ({draft_res.model}), latency: {draft_res.latency_ms}ms")
+        print(f"  Draft:\n  {draft_res.data.draft}")
+
+
+def _get_adapter_for_platform(platform: str):
+    from jobagent.prefill.adapters.greenhouse import GreenhouseAdapter
+    from jobagent.prefill.adapters.lever import LeverAdapter
+
+    p = (platform or "").strip().lower()
+    if p == "greenhouse":
+        return GreenhouseAdapter()
+    if p == "lever":
+        return LeverAdapter()
+    raise ValueError(f"Unsupported platform '{platform}'.")
+
+
+def handle_snapshot_form(args: argparse.Namespace) -> None:
+    """Developer command: open form logged out and save rendered HTML fixture."""
+    from pathlib import Path
+    from playwright.sync_api import sync_playwright
+
+    out_dir = Path("tests/fixtures/forms") / args.platform.lower()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    slug = re.sub(r"[^a-zA-Z0-9]+", "_", args.url).strip("_")[:60]
+    out_path = out_dir / f"{slug}.html"
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=False)
+        context = browser.new_context(accept_downloads=False)
+        page = context.new_page()
+        page.goto(args.url, wait_until="networkidle")
+        html = page.content()
+        out_path.write_text(html, encoding="utf-8")
+        context.close()
+        browser.close()
+
+    print(f"Saved rendered HTML snapshot to: {out_path}")
+
+
+def handle_read_form(args: argparse.Namespace) -> None:
+    """Developer command: open form in visible browser, print parsed fields, wait for user."""
+    from jobagent.prefill.facade import BrowserFacade
+
+    adapter = _get_adapter_for_platform(args.platform)
+    with BrowserFacade(adapter=adapter, headless=False) as facade:
+        blocker, note = facade.open_form(args.url)
+        if blocker != "none":
+            print(f"Blocker detected: {blocker} ({note})")
+            facade.wait_for_user()
+            return
+        fields = facade.read_fields()
+        print(f"Found {len(fields)} fields:")
+        for f in fields:
+            req = "*" if f.required else ""
+            opts = f" options={f.option_labels}" if f.option_labels else ""
+            sec = f" [section: {f.section_heading}]" if f.section_heading else ""
+            print(f"  - {f.field_id}: '{f.label}'{req} ({f.field_type}){sec}{opts}")
+        facade.wait_for_user()
+
+
+def handle_fill_demo(args: argparse.Namespace) -> None:
+    """Developer command: deterministically fill bank-matched fields & resume, never submits."""
+    from jobagent.db.models import ResumeFile
+    from jobagent.prefill.answers import list_answers
+    from jobagent.prefill.facade import BrowserFacade
+    from jobagent.prefill.matching import match_answer, match_option
+
+    adapter = _get_adapter_for_platform(args.platform)
+    with get_db_session() as session:
+        user = _get_user_by_email_or_exit(session, args.user_email)
+        grouped = list_answers(session, user.id)
+        all_entries = grouped.get("standard", []) + grouped.get("sensitive", [])
+        resume = session.scalar(
+            select(ResumeFile).where(
+                ResumeFile.user_id == user.id, ResumeFile.is_current.is_(True)
+            )
+        )
+        resume_path = resume.file_path if resume else None
+
+    with BrowserFacade(adapter=adapter, headless=False) as facade:
+        blocker, note = facade.open_form(args.url)
+        if blocker != "none":
+            print(f"Blocker detected: {blocker} ({note})")
+            facade.wait_for_user()
+            return
+        fields = facade.read_fields()
+        for f in fields:
+            if f.field_type == "file" and f.is_resume_input and resume_path:
+                res = facade.upload_resume(f, resume_path)
+                print(f"  [resume] {f.label}: {'OK' if res.success else res.error}")
+                continue
+            if f.field_type in ("file", "unsupported") or f.current_value:
+                continue
+            m = match_answer(f.label, all_entries)
+            if m.status != "matched" or not m.entry:
+                continue
+            val = m.entry.answer
+            if f.field_type in ("select", "radio") and f.option_labels:
+                om = match_option(val, f.option_labels)
+                if om.status != "matched" or not om.option:
+                    continue
+                val = om.option
+            res = facade.fill_field(f, val)
+            print(f"  [bank_exact] {f.label}: {'OK' if res.success else res.error}")
+        facade.wait_for_user()
+
+
+def handle_prefill(args: argparse.Namespace) -> None:
+    """Run the LangGraph Prefill Agent for one job in a visible browser (never submits)."""
+    from jobagent.db.models import Job
+    from jobagent.fetcher.platform import detect_platform
+    from jobagent.prefill.agent import run_prefill_graph
+    from jobagent.prefill.tracking import lookup_job_by_link
+
+    if not args.job_id and not args.link:
+        print("Error: Provide either --job-id or --link.", file=sys.stderr)
+        sys.exit(1)
+
+    with get_db_session() as session:
+        user = _get_user_by_email_or_exit(session, args.user_email)
+        job = None
+        apply_link = args.link
+        platform_override = None
+
+        if args.job_id:
+            try:
+                jid = uuid.UUID(args.job_id)
+            except ValueError:
+                print(f"Error: Invalid job UUID '{args.job_id}'.", file=sys.stderr)
+                sys.exit(1)
+            job = session.scalar(
+                select(Job).where(Job.id == jid, Job.user_id == user.id)
+            )
+            if not job:
+                print(f"Error: Job {jid} not found for user {user.email}.", file=sys.stderr)
+                sys.exit(1)
+        elif args.link:
+            job = lookup_job_by_link(session, user.id, args.link)
+            if not job:
+                if not args.no_track:
+                    print(
+                        f"Error: No job in database matched link '{args.link}'. "
+                        "Re-run with --no-track to prefill without tracking.",
+                        file=sys.stderr,
+                    )
+                    sys.exit(1)
+                platform_override = detect_platform(args.link)
+
+        run_prefill_graph(
+            session=session,
+            user=user,
+            job=job,
+            apply_link=apply_link,
+            platform_override=platform_override,
+            interactive=True,
         )
 
 
@@ -634,6 +1219,15 @@ def main() -> None:
         "--user-id", required=True, help="User UUID to normalize jobs for"
     )
     normalize_parser.set_defaults(func=handle_normalize)
+
+    # Subcommand: fetch
+    fetch_parser = subparsers.add_parser(
+        "fetch", help="Fetch full job descriptions and application links"
+    )
+    fetch_parser.add_argument(
+        "--user-id", required=True, help="User UUID to fetch job details for"
+    )
+    fetch_parser.set_defaults(func=handle_fetch)
 
     # Subcommand: profile
     profile_parser = subparsers.add_parser(
@@ -779,6 +1373,258 @@ def main() -> None:
         help="Only run and print the readiness check report",
     )
     onboard_parser.set_defaults(func=handle_onboard)
+
+    # Subcommand: dispatch
+    dispatch_parser = subparsers.add_parser(
+        "dispatch",
+        help="Run daily pipeline dispatcher for active due users",
+    )
+    dispatch_parser.add_argument(
+        "--user-email",
+        help="Optional target user email to dispatch only that user",
+    )
+    dispatch_parser.set_defaults(func=handle_dispatch)
+
+    # Subcommand: set-run-time
+    set_run_time_parser = subparsers.add_parser(
+        "set-run-time",
+        help="Set or clear daily run time for a user (HH:MM 24-hr format)",
+    )
+    set_run_time_parser.add_argument(
+        "--email",
+        required=True,
+        help="User email address",
+    )
+    set_run_time_parser.add_argument(
+        "--time",
+        help="Daily run time in HH:MM format (24-hour machine local time)",
+    )
+    set_run_time_parser.add_argument(
+        "--clear",
+        action="store_true",
+        default=False,
+        help="Clear daily run time so user is due at any time",
+    )
+    set_run_time_parser.set_defaults(func=handle_set_run_time)
+
+    # Subcommand: activate-user
+    activate_parser = subparsers.add_parser(
+        "activate-user",
+        help="Activate an onboarded user after verifying all readiness checks",
+    )
+    activate_parser.add_argument(
+        "email",
+        help="User email address to activate",
+    )
+    activate_parser.set_defaults(func=handle_activate_user)
+
+    # Subcommand: deactivate-user
+    deactivate_parser = subparsers.add_parser(
+        "deactivate-user",
+        help="Deactivate a user to stop daily dispatch runs",
+    )
+    deactivate_parser.add_argument(
+        "email",
+        help="User email address to deactivate",
+    )
+    deactivate_parser.set_defaults(func=handle_deactivate_user)
+
+    # Subcommand: history
+    history_parser = subparsers.add_parser(
+        "history",
+        help="View recent daily run history and re-auth state for a user",
+    )
+    history_parser.add_argument(
+        "--email",
+        required=True,
+        help="User email address",
+    )
+    history_parser.add_argument(
+        "--days",
+        type=int,
+        default=7,
+        help="Number of recent runs to display (default: 7)",
+    )
+    history_parser.set_defaults(func=handle_history)
+
+    # Subcommand: answers-init (Phase 6A)
+    answers_init_parser = subparsers.add_parser(
+        "answers-init",
+        help="Interactive walkthrough to populate starter answers bank",
+    )
+    answers_init_parser.add_argument(
+        "--user-email", required=True, help="User email address"
+    )
+    answers_init_parser.set_defaults(func=handle_answers_init)
+
+    # Subcommand: answers-set (Phase 6A)
+    answers_set_parser = subparsers.add_parser(
+        "answers-set",
+        help="Add or update an entry in the answers bank",
+    )
+    answers_set_parser.add_argument(
+        "--user-email", required=True, help="User email address"
+    )
+    answers_set_parser.add_argument("--key", required=True, help="Unique answer key")
+    answers_set_parser.add_argument(
+        "--patterns",
+        required=True,
+        help="Comma-separated question patterns (e.g. 'notice period,availability')",
+    )
+    answers_set_parser.add_argument("--answer", required=True, help="Answer text")
+    answers_set_parser.add_argument(
+        "--category",
+        choices=["standard", "sensitive"],
+        default="standard",
+        help="Answer category (default: standard)",
+    )
+    answers_set_parser.add_argument(
+        "--yes",
+        action="store_true",
+        default=False,
+        help="Confirm country-dependent warning without interactive prompt",
+    )
+    answers_set_parser.set_defaults(func=handle_answers_set)
+
+    # Subcommand: answers-list (Phase 6A)
+    answers_list_parser = subparsers.add_parser(
+        "answers-list",
+        help="List all stored answers grouped by category",
+    )
+    answers_list_parser.add_argument(
+        "--user-email", required=True, help="User email address"
+    )
+    answers_list_parser.set_defaults(func=handle_answers_list)
+
+    # Subcommand: answers-delete (Phase 6A)
+    answers_delete_parser = subparsers.add_parser(
+        "answers-delete",
+        help="Delete an entry from the answers bank by key",
+    )
+    answers_delete_parser.add_argument(
+        "--user-email", required=True, help="User email address"
+    )
+    answers_delete_parser.add_argument("--key", required=True, help="Key to delete")
+    answers_delete_parser.set_defaults(func=handle_answers_delete)
+
+    # Subcommand: list-jobs (Phase 6A)
+    list_jobs_parser = subparsers.add_parser(
+        "list-jobs",
+        help="List recent scored jobs with id, score, platform, and application status",
+    )
+    list_jobs_parser.add_argument(
+        "--user-email", required=True, help="User email address"
+    )
+    list_jobs_parser.add_argument(
+        "--limit", type=int, default=20, help="Max jobs to show (default: 20)"
+    )
+    list_jobs_parser.add_argument(
+        "--platform", help="Optional platform filter (e.g. greenhouse, lever)"
+    )
+    list_jobs_parser.set_defaults(func=handle_list_jobs)
+
+    # Subcommand: mark (Phase 6A)
+    mark_parser = subparsers.add_parser(
+        "mark",
+        help="Mark an application status (applied, interview, rejected)",
+    )
+    mark_parser.add_argument(
+        "--user-email", required=True, help="User email address"
+    )
+    mark_parser.add_argument("--job-id", required=True, help="Job UUID")
+    mark_parser.add_argument(
+        "--status",
+        required=True,
+        help="Application status (applied, interview, rejected)",
+    )
+    mark_parser.add_argument("--note", help="Optional note")
+    mark_parser.set_defaults(func=handle_mark)
+
+    # Subcommand: cheat-sheet (Phase 6A)
+    cheat_sheet_parser = subparsers.add_parser(
+        "cheat-sheet",
+        help="Generate self-contained HTML cheat sheet for a job and open in browser",
+    )
+    cheat_sheet_parser.add_argument(
+        "--user-email", required=True, help="User email address"
+    )
+    cheat_sheet_parser.add_argument("--job-id", help="Job UUID")
+    cheat_sheet_parser.add_argument("--link", help="Job apply link")
+    cheat_sheet_parser.add_argument(
+        "--no-open",
+        action="store_true",
+        default=False,
+        help="Do not open browser automatically",
+    )
+    cheat_sheet_parser.add_argument(
+        "--no-track",
+        action="store_true",
+        default=False,
+        help="Continue without prompting if link is not in database",
+    )
+    cheat_sheet_parser.set_defaults(func=handle_cheat_sheet)
+
+    # Subcommand: prefill-llm-demo (Phase 6B developer command)
+    prefill_demo_parser = subparsers.add_parser(
+        "prefill-llm-demo",
+        help="Developer demo: run map_fields and draft_answer on made-up sample data",
+    )
+    prefill_demo_parser.add_argument(
+        "--user-email", required=True, help="User email address"
+    )
+    prefill_demo_parser.set_defaults(func=handle_prefill_llm_demo)
+
+    # Subcommand: snapshot-form (Phase 6C/6D developer command)
+    snap_parser = subparsers.add_parser(
+        "snapshot-form",
+        help="Developer command: save rendered HTML snapshot of a form",
+    )
+    snap_parser.add_argument("--url", required=True, help="Form URL")
+    snap_parser.add_argument(
+        "--platform", choices=["greenhouse", "lever"], default="greenhouse"
+    )
+    snap_parser.set_defaults(func=handle_snapshot_form)
+
+    # Subcommand: read-form (Phase 6C/6D developer command)
+    read_form_parser = subparsers.add_parser(
+        "read-form",
+        help="Developer command: open form and print parsed fields",
+    )
+    read_form_parser.add_argument("--url", required=True, help="Form URL")
+    read_form_parser.add_argument(
+        "--platform", choices=["greenhouse", "lever"], default="greenhouse"
+    )
+    read_form_parser.set_defaults(func=handle_read_form)
+
+    # Subcommand: fill-demo (Phase 6C/6D developer command)
+    fill_demo_parser = subparsers.add_parser(
+        "fill-demo",
+        help="Developer command: deterministically fill bank-matched fields (no LLM, never submits)",
+    )
+    fill_demo_parser.add_argument("--user-email", required=True, help="User email")
+    fill_demo_parser.add_argument("--url", required=True, help="Form URL")
+    fill_demo_parser.add_argument(
+        "--platform", choices=["greenhouse", "lever"], default="greenhouse"
+    )
+    fill_demo_parser.set_defaults(func=handle_fill_demo)
+
+    # Subcommand: prefill (Phase 6E)
+    prefill_parser = subparsers.add_parser(
+        "prefill",
+        help="Open a Greenhouse or Lever form in a visible browser and prefill it (never submits)",
+    )
+    prefill_parser.add_argument(
+        "--user-email", required=True, help="User email address"
+    )
+    prefill_parser.add_argument("--job-id", help="Job UUID (from list-jobs)")
+    prefill_parser.add_argument("--link", help="Job apply link")
+    prefill_parser.add_argument(
+        "--no-track",
+        action="store_true",
+        default=False,
+        help="Allow prefilling a link that is not in the database without tracking",
+    )
+    prefill_parser.set_defaults(func=handle_prefill)
 
     args = parser.parse_args()
     args.func(args)

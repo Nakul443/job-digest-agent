@@ -82,6 +82,10 @@ def _parse_received_date(
     return datetime.datetime.now(datetime.UTC)
 
 
+# Maximum lookback days constant (prevents fetching too far back after downtime)
+MAX_LOOKBACK_DAYS: int = 7
+
+
 def ingest_user_emails(
     session: Session,
     user_id: uuid.UUID,
@@ -114,18 +118,19 @@ def ingest_user_emails(
         creds = load_user_gmail_credentials(session, user_id)
         if not creds:
             user.needs_reauth = True
-            run.status = "failed"
             run.current_step = "auth_failed"
             run.error_note = (
                 "Gmail authentication token expired or revoked. Re-auth required."
             )
-            run.ended_at = datetime.datetime.now(datetime.UTC)
             session.commit()
-            logger.error("Gmail token invalid for user %s; marked run failed", user_id)
+            logger.error("Gmail token invalid for user %s; needs re-auth", user_id)
             return 0
         gmail_service = build("gmail", "v1", credentials=creds, cache_discovery=False)
 
     # Determine start date
+    now_date = datetime.datetime.now(datetime.UTC).date()
+    max_lookback_date = now_date - datetime.timedelta(days=MAX_LOOKBACK_DAYS)
+
     latest_raw_email = session.scalar(
         select(RawEmail)
         .where(RawEmail.user_id == user_id, RawEmail.received_at.is_not(None))
@@ -138,9 +143,11 @@ def ingest_user_emails(
     else:
         settings = session.get(UserSettings, user_id)
         lookback_days = settings.first_run_lookback_days if settings else 7
-        start_date = datetime.datetime.now(datetime.UTC).date() - datetime.timedelta(
-            days=lookback_days
-        )
+        start_date = now_date - datetime.timedelta(days=lookback_days)
+
+    # Ingestor maximum lookback: start date is never earlier than MAX_LOOKBACK_DAYS ago
+    if start_date < max_lookback_date:
+        start_date = max_lookback_date
 
     # Build Gmail query using sender allowlist and date
     from_query = " OR ".join(f"from:{sender}" for sender in source_mapping)
@@ -176,23 +183,19 @@ def ingest_user_emails(
                 or "credentials" in exc_str
             ):
                 user.needs_reauth = True
-                run.status = "failed"
                 run.current_step = "auth_failed"
                 run.error_note = (
                     f"Gmail authentication token expired or revoked. Error: {exc}"
                 )
-                run.ended_at = datetime.datetime.now(datetime.UTC)
                 session.commit()
                 logger.error("Gmail auth error for user %s: %s", user_id, exc)
                 return 0
 
             if attempt == max_retries - 1:
-                run.status = "failed"
                 run.current_step = "network_error"
                 run.error_note = (
                     f"Failed to list messages after {max_retries} retries: {exc}"
                 )
-                run.ended_at = datetime.datetime.now(datetime.UTC)
                 session.commit()
                 logger.error(
                     "Network error fetching messages for user %s: %s", user_id, exc
@@ -201,10 +204,8 @@ def ingest_user_emails(
             time.sleep(2**attempt)
 
     if not messages:
-        run.status = "completed"
         run.current_step = "ingest_finished"
         run.emails_read = 0
-        run.ended_at = datetime.datetime.now(datetime.UTC)
         session.commit()
         logger.info("Zero new emails found for user %s", user_id)
         return 0
@@ -281,8 +282,6 @@ def ingest_user_emails(
     # Update run counts and step
     run.emails_read = run.emails_read + new_saved_count
     run.current_step = "ingest_finished"
-    run.status = "completed"
-    run.ended_at = datetime.datetime.now(datetime.UTC)
     session.commit()
 
     logger.info(

@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Backend Engineer at Acme Corp</title></head>
+<body>
+  <h1>Backend Engineer</h1>
+  <form id="application_form" action="/submit" method="post">
+    <div class="section">
+      <h2>Personal Information</h2>
+      <label for="first_name">First Name *</label>
+      <input id="first_name" name="job_application[first_name]" type="text" required />
+
+      <label for="last_name">Last Name *</label>
+      <input id="last_name" name="job_application[last_name]" type="text" required />
+
+      <label for="email">Email *</label>
+      <input id="email" name="job_application[email]" type="email" required />
+
+      <label for="phone">Phone</label>
+      <input id="phone" name="job_application[phone]" type="tel" />
+
+      <label for="resume">Resume/CV *</label>
+      <input id="resume" name="job_application[resume]" type="file" required />
+
+      <label for="cover_letter">Cover Letter</label>
+      <input id="cover_letter" name="job_application[cover_letter]" type="file" />
+
+      <label for="linkedin">LinkedIn Profile</label>
+      <input id="linkedin" name="job_application[linkedin]" type="url" />
+
+      <label for="relocate">Willing to relocate?</label>
+      <select id="relocate" name="job_application[relocate]">
+        <option value="">Select...</option>
+        <option value="yes">Yes</option>
+        <option value="no">No</option>
+      </select>
+
+      <label for="start_date">Start Date</label>
+      <input id="start_date" name="job_application[start_date]" type="date" />
+
+      <label for="why_us">Why do you want to work here? *</label>
+      <textarea id="why_us" name="job_application[why_us]" maxlength="500" required></textarea>
+    </div>
+
+    <section class="eeo-section">
+      <h2>Voluntary Self-Identification (EEO)</h2>
+      <label for="gender">Gender</label>
+      <select id="gender" name="job_application[gender]">
+        <option value="">Select...</option>
+        <option value="male">Male</option>
+        <option value="female">Female</option>
+        <option value="decline">Decline to Self-Identify</option>
+      </select>
+    </section>
+
+    <button id="submit_app" type="submit">Submit Application</button>
+  </form>
+</body>
+</html>
